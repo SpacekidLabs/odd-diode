@@ -5,7 +5,7 @@
 //!   the top and the bottom clip at different places and with different knees.
 //! * `harmonics`: odd Chebyshev harmonics (3rd to 11th) added to a gently squashed copy.
 //!
-//! Both run 4x oversampled (see `Oversampler`).
+//! Both run oversampled, 4x (Low) or 8x (High): see `Oversampler`.
 
 /// Thermal voltage at room temperature.
 const VT: f32 = 0.025_85;
@@ -115,75 +115,118 @@ pub fn harmonics(x: f32, levels: &[f32; 5]) -> f32 {
     y / (0.5 + levels.iter().sum::<f32>())
 }
 
-/// 4x oversampling with linear-phase windowed-sinc filters (65 taps at the high rate).
-/// Up then down adds exactly `LATENCY` samples at the base rate.
-pub const OS: usize = 4;
-const TAPS: usize = 65;
-pub const LATENCY: usize = (TAPS - 1) / OS; // 16 at the base rate: 32 + 32 high-rate samples
+/// Oversampling with linear-phase windowed-sinc filters: Low = 4x (65 taps at the high rate),
+/// High = 8x (129 taps). Both are 16 * OS + 1 taps long, so up then down adds exactly `LATENCY`
+/// samples at the base rate in either quality, and the dry path never has to change.
+pub const MAX_OS: usize = 8;
+const MAX_TAPS: usize = 16 * MAX_OS + 1;
+pub const LATENCY: usize = 16;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Quality {
+    Low,
+    High,
+}
+
+impl Quality {
+    pub fn factor(self) -> usize {
+        match self {
+            Quality::Low => 4,
+            Quality::High => 8,
+        }
+    }
+}
 
 pub struct Oversampler {
-    h: [f32; TAPS],
-    up: [f32; TAPS],
-    up_pos: usize,
-    down: [f32; TAPS],
+    os: usize,
+    taps: usize,
+    h: [f32; MAX_TAPS],
+    /// Base-rate input history, newest first, doubled so a slice never wraps.
+    hist: [f32; 2 * (MAX_TAPS / 2 + 2)],
+    hist_len: usize,
+    hist_pos: usize,
+    /// High-rate history for the down filter, newest first, doubled.
+    down: [f32; 2 * MAX_TAPS],
     down_pos: usize,
 }
 
 impl Default for Oversampler {
     fn default() -> Self {
-        let mut h = [0f32; TAPS];
-        let fc = 0.45 / OS as f32; // cutoff as a fraction of the high rate
-        let mid = (TAPS - 1) as f32 / 2.;
-        let mut sum = 0.;
-        for (i, v) in h.iter_mut().enumerate() {
-            let t = i as f32 - mid;
-            let sinc = if t == 0. { 2. * fc } else { (std::f32::consts::TAU * fc * t).sin() / (std::f32::consts::PI * t) };
-            // Blackman window.
-            let w = 0.42 - 0.5 * (std::f32::consts::TAU * i as f32 / (TAPS - 1) as f32).cos() + 0.08 * (2. * std::f32::consts::TAU * i as f32 / (TAPS - 1) as f32).cos();
-            *v = sinc * w;
-            sum += *v;
-        }
-        for v in h.iter_mut() {
-            *v /= sum;
-        }
-        Self { h, up: [0.; TAPS], up_pos: 0, down: [0.; TAPS], down_pos: 0 }
+        Self::new(Quality::Low)
     }
 }
 
 impl Oversampler {
-    pub fn reset(&mut self) {
-        self.up = [0.; TAPS];
-        self.down = [0.; TAPS];
-    }
-
-    fn fir(h: &[f32; TAPS], buf: &[f32; TAPS], pos: usize) -> f32 {
-        // buf is a ring; pos is where the newest sample went.
-        let mut acc = 0.;
-        for (k, c) in h.iter().enumerate() {
-            acc += c * buf[(pos + TAPS - k) % TAPS];
+    pub fn new(q: Quality) -> Self {
+        let os = q.factor();
+        let taps = 16 * os + 1;
+        let mut h = [0f32; MAX_TAPS];
+        let fc = 0.45 / os as f64; // cutoff as a fraction of the high rate
+        let mid = (taps - 1) as f64 / 2.;
+        let mut sum = 0.;
+        let tau = std::f64::consts::TAU;
+        for (i, v) in h.iter_mut().enumerate().take(taps) {
+            let t = i as f64 - mid;
+            let sinc = if t == 0. { 2. * fc } else { (tau * fc * t).sin() / (std::f64::consts::PI * t) };
+            // Blackman window.
+            let n = (taps - 1) as f64;
+            let w = 0.42 - 0.5 * (tau * i as f64 / n).cos() + 0.08 * (2. * tau * i as f64 / n).cos();
+            *v = (sinc * w) as f32;
+            sum += sinc * w;
         }
-        acc
+        for v in h.iter_mut().take(taps) {
+            *v = (*v as f64 / sum) as f32;
+        }
+        let hist_len = taps / os + 1;
+        Self { os, taps, h, hist: [0.; 2 * (MAX_TAPS / 2 + 2)], hist_len, hist_pos: 0, down: [0.; 2 * MAX_TAPS], down_pos: 0 }
     }
 
-    /// One base-rate sample in, OS high-rate samples out.
-    pub fn up(&mut self, x: f32) -> [f32; OS] {
-        let mut out = [0.; OS];
-        for (j, o) in out.iter_mut().enumerate() {
-            self.up_pos = (self.up_pos + 1) % TAPS;
-            // The new sample goes in last, so down() (which keeps the last of each 4) lines up whole.
-            self.up[self.up_pos] = if j == OS - 1 { x * OS as f32 } else { 0. };
-            *o = Self::fir(&self.h, &self.up, self.up_pos);
+    pub fn factor(&self) -> usize {
+        self.os
+    }
+
+    pub fn reset(&mut self) {
+        self.hist = [0.; 2 * (MAX_TAPS / 2 + 2)];
+        self.down = [0.; 2 * MAX_TAPS];
+    }
+
+    /// One base-rate sample in, `factor()` high-rate samples out (the rest of the array is 0).
+    ///
+    /// The same as stuffing OS - 1 zeros before each sample (times OS) and filtering at the high
+    /// rate, but polyphase: only the taps that land on real samples are summed.
+    pub fn up(&mut self, x: f32) -> [f32; MAX_OS] {
+        let (os, len) = (self.os, self.hist_len);
+        self.hist_pos = (self.hist_pos + len - 1) % len;
+        self.hist[self.hist_pos] = x * os as f32;
+        self.hist[self.hist_pos + len] = x * os as f32;
+        let xs = &self.hist[self.hist_pos..self.hist_pos + len]; // xs[q] = x[n - q] * OS
+        let mut out = [0.; MAX_OS];
+        for (j, o) in out.iter_mut().enumerate().take(os) {
+            // The newest sample sits at high-rate phase OS - 1 (so down() lines up whole).
+            let (first, skip) = if j == os - 1 { (0, 0) } else { (j + 1, 1) };
+            let mut acc = 0.;
+            let mut t = first;
+            let mut q = skip;
+            while t < self.taps {
+                acc += self.h[t] * xs[q];
+                t += os;
+                q += 1;
+            }
+            *o = acc;
         }
         out
     }
 
-    /// OS high-rate samples in, one base-rate sample out.
-    pub fn down(&mut self, x: [f32; OS]) -> f32 {
-        for v in x {
-            self.down_pos = (self.down_pos + 1) % TAPS;
+    /// `factor()` high-rate samples in, one base-rate sample out.
+    pub fn down(&mut self, x: &[f32; MAX_OS]) -> f32 {
+        let taps = self.taps;
+        for &v in &x[..self.os] {
+            self.down_pos = (self.down_pos + taps - 1) % taps;
             self.down[self.down_pos] = v;
+            self.down[self.down_pos + taps] = v;
         }
-        Self::fir(&self.h, &self.down, self.down_pos)
+        let d = &self.down[self.down_pos..self.down_pos + taps];
+        self.h[..taps].iter().zip(d).map(|(a, b)| a * b).sum()
     }
 }
 
@@ -224,16 +267,42 @@ mod tests {
     }
 
     #[test]
-    fn oversampler_passes_a_low_tone_with_its_latency() {
-        let mut o = Oversampler::default();
-        let mut out = Vec::new();
-        let input: Vec<f32> = (0..2000).map(|t| (std::f32::consts::TAU * 1000. * t as f32 / 48_000.).sin()).collect();
-        for &x in &input {
-            let hi = o.up(x);
-            out.push(o.down(hi));
+    fn oversampler_passes_a_low_tone_with_its_latency_in_both_qualities() {
+        for q in [Quality::Low, Quality::High] {
+            let mut o = Oversampler::new(q);
+            let mut out = Vec::new();
+            let input: Vec<f32> = (0..2000).map(|t| (std::f32::consts::TAU * 1000. * t as f32 / 48_000.).sin()).collect();
+            for &x in &input {
+                let hi = o.up(x);
+                out.push(o.down(&hi));
+            }
+            for t in 500..1500 {
+                assert!((out[t] - input[t - LATENCY]).abs() < 0.01, "{q:?} at {t}: {} vs {}", out[t], input[t - LATENCY]);
+            }
         }
-        for t in 500..1500 {
-            assert!((out[t] - input[t - LATENCY]).abs() < 0.01, "at {t}: {} vs {}", out[t], input[t - LATENCY]);
+    }
+
+    #[test]
+    fn polyphase_up_matches_zero_stuffing() {
+        for q in [Quality::Low, Quality::High] {
+            let mut o = Oversampler::new(q);
+            let (os, taps) = (o.os, o.taps);
+            let h = o.h;
+            let input: Vec<f32> = (0..300).map(|t| ((t * 7919) % 97) as f32 / 48. - 1.).collect();
+            let mut stuffed = Vec::new();
+            for &x in &input {
+                for j in 0..os {
+                    stuffed.push(if j == os - 1 { x * os as f32 } else { 0. });
+                }
+            }
+            for (n, &x) in input.iter().enumerate() {
+                let got = o.up(x);
+                for j in 0..os {
+                    let k = n * os + j;
+                    let want: f32 = (0..taps).filter(|&t| t <= k).map(|t| h[t] * stuffed[k - t]).sum();
+                    assert!((got[j] - want).abs() < 1e-4, "{q:?} n {n} j {j}: {} vs {want}", got[j]);
+                }
+            }
         }
     }
 }

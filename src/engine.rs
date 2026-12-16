@@ -1,8 +1,8 @@
-//! The effect around the two engines, per channel: 4x up, then the diode circuit and the odd
-//! harmonics side by side (Blend between them), 4x down, a DC block, Tone, then Mix against the
+//! The effect around the two engines, per channel: 4x (Low) or 8x (High) up, then the diode circuit and the odd
+//! harmonics side by side (Blend between them), down again, a DC block, Tone, then Mix against the
 //! dry sound delayed by the same latency, and Output.
 
-use crate::diode::{harmonics, Clipper, Oversampler, Side, LATENCY, OS};
+use crate::diode::{harmonics, Clipper, Oversampler, Quality, Side, LATENCY, MAX_OS};
 use crate::dsp::{Biquad, Kind};
 
 #[derive(Clone, Copy, Debug)]
@@ -59,16 +59,27 @@ pub struct Engine {
     tone_hz: f32,
     /// The diode output scaled to about ±0.5 (from the two knees), near a full-scale input's level.
     norm: f32,
+    quality: Quality,
 }
 
 impl Engine {
     pub fn new(sample_rate: f32) -> Self {
-        Self { sr: sample_rate, ch: [Channel::new(), Channel::new()], dc_r: 1. - std::f32::consts::TAU * 10. / sample_rate, tone_hz: 0., norm: 1. }
+        Self { sr: sample_rate, ch: [Channel::new(), Channel::new()], dc_r: 1. - std::f32::consts::TAU * 10. / sample_rate, tone_hz: 0., norm: 1., quality: Quality::Low }
     }
 
     pub fn reset(&mut self) {
         for c in &mut self.ch {
             c.reset();
+        }
+    }
+
+    /// Low (4x) or High (8x) oversampling. Both have the same latency, so only the filters change.
+    pub fn set_quality(&mut self, q: Quality) {
+        if q != self.quality {
+            self.quality = q;
+            for ch in &mut self.ch {
+                ch.os = Oversampler::new(q);
+            }
         }
     }
 
@@ -85,19 +96,20 @@ impl Engine {
 
     /// One frame. `n` channels in use (1 or 2).
     pub fn process(&mut self, x: [f32; 2], n: usize, c: &Controls) -> [f32; 2] {
-        let dt = 1. / (self.sr * OS as f32);
+        let os = self.ch[0].os.factor();
+        let dt = 1. / (self.sr * os as f32);
         let mut y = [0.; 2];
         for i in 0..n.min(2) {
             let ch = &mut self.ch[i];
             let hi = ch.os.up(x[i]);
-            let mut out = [0.; OS];
-            for (o, &s) in out.iter_mut().zip(hi.iter()) {
+            let mut out = [0.; MAX_OS];
+            for (o, &s) in out.iter_mut().zip(hi.iter()).take(os) {
                 // Volts: full scale in at 0 dB drive is ±0.5 V, below every knee but germanium's.
                 let d = ch.clip.process(s * c.drive * 0.5 + c.bias, &c.up, &c.down, dt) * self.norm;
                 let h = 0.5 * harmonics(s * c.h_drive, &c.levels);
                 *o = d * (1. - c.blend) + h * c.blend;
             }
-            let wet = ch.os.down(out);
+            let wet = ch.os.down(&out);
             // DC block (bias and lopsided diodes both leave some).
             let b = wet - ch.dc_x + self.dc_r * ch.dc_y;
             ch.dc_x = wet;
@@ -173,5 +185,21 @@ mod tests {
         let hi = tail.iter().fold(0f32, |a, &v| a.max(v));
         let lo = tail.iter().fold(0f32, |a, &v| a.min(v));
         assert!((hi + lo).abs() > 0.05, "hi {hi} lo {lo}");
+    }
+
+    #[test]
+    fn high_quality_sounds_the_same_and_keeps_the_latency() {
+        let run = |q: Quality| {
+            let mut e = Engine::new(48_000.);
+            e.set_quality(q);
+            let c = controls();
+            e.prepare(&c);
+            (0..9_600).map(|t| e.process([0.5 * (std::f32::consts::TAU * 110. * t as f32 / 48_000.).sin(); 2], 2, &c)[0]).collect::<Vec<_>>()
+        };
+        let (lo, hi) = (run(Quality::Low), run(Quality::High));
+        let rms = |v: &[f32]| (v.iter().map(|x| x * x).sum::<f32>() / v.len() as f32).sqrt();
+        let diff: Vec<f32> = lo[4_800..].iter().zip(&hi[4_800..]).map(|(a, b)| a - b).collect();
+        // Same sound at a low note (in time, about the same level); only the aliasing differs.
+        assert!(rms(&diff) < 0.2 * rms(&lo[4_800..]), "diff {} of {}", rms(&diff), rms(&lo[4_800..]));
     }
 }

@@ -1,5 +1,6 @@
 //! Renders a 24-bit mono WAV through every factory preset, for listening:
-//!   cargo run --release --example render -- in.wav out_dir
+//!   cargo run --release --example render -- in.wav out_dir [high]
+use odd_diode::diode::Quality;
 use odd_diode::engine::Engine;
 use odd_diode::presets::{controls, FACTORY};
 use std::time::Instant;
@@ -43,8 +44,10 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let (x, sr) = read(&args[1]);
     std::fs::create_dir_all(&args[2]).unwrap();
+    let quality = if args.get(3).is_some_and(|a| a == "high") { Quality::High } else { Quality::Low };
     for (k, q) in FACTORY.iter().enumerate() {
         let mut e = Engine::new(sr as f32);
+        e.set_quality(quality);
         let c = controls(q);
         let t = Instant::now();
         let mut y = Vec::with_capacity(x.len());

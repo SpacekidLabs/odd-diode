@@ -18,7 +18,7 @@ pub mod engine;
 pub mod presets;
 mod update_check;
 
-use diode::{Kind, Side, LATENCY};
+use diode::{Kind, Quality, Side, LATENCY};
 use engine::{Controls, Engine};
 
 fn percent(name: &str, default: f32) -> FloatParam {
@@ -50,6 +50,25 @@ pub enum DiodeParam {
     Germanium,
     #[name = "LED"]
     Led,
+}
+
+#[derive(Enum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QualityParam {
+    /// 4x oversampling.
+    #[name = "Low"]
+    Low,
+    /// 8x oversampling: less aliasing on high notes, about twice the CPU.
+    #[name = "High"]
+    High,
+}
+
+impl QualityParam {
+    pub fn quality(self) -> Quality {
+        match self {
+            QualityParam::Low => Quality::Low,
+            QualityParam::High => Quality::High,
+        }
+    }
 }
 
 impl DiodeParam {
@@ -104,6 +123,9 @@ pub struct OddDiodeParams {
     pub mix: FloatParam,
     #[id = "output"]
     pub output: FloatParam,
+    /// Oversampling. Not part of presets: it is about the computer, not the sound.
+    #[id = "quality"]
+    pub quality: EnumParam<QualityParam>,
     /// The last preset picked, shown in the editor.
     #[persist = "preset"]
     pub preset: Arc<RwLock<String>>,
@@ -153,6 +175,7 @@ impl Default for OddDiodeParams {
             .with_unit(" dB")
             .with_value_to_string(formatters::v2s_f32_gain_to_db(1))
             .with_string_to_value(formatters::s2v_f32_gain_to_db()),
+            quality: EnumParam::new("Quality", QualityParam::Low),
             preset: Arc::new(RwLock::new("Broken Radio".into())),
             editor_state: EguiState::from_size(editor::WIDTH as u32, editor::HEIGHT as u32),
         }
@@ -269,6 +292,7 @@ impl Plugin for OddDiode {
         let p = &self.params;
         let n = self.channels;
         let (up, down) = (p.up.value(), p.down.value());
+        self.engine.set_quality(p.quality.value().quality());
         for (k, mut frame) in buffer.iter_samples().enumerate() {
             let levels = p.harmonics().map(|h| h.smoothed.next());
             let c = controls(

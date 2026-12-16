@@ -24,6 +24,8 @@ cargo xtask bundle odd_diode --release
 Tests: `cargo test --release`. To listen to every factory preset on a 24-bit mono WAV:
 `cargo run --release --example render -- in.wav out_dir`.
 
+Quality (the LOW | HIGH pill in the header): 4x or 8x oversampling with linear-phase FIR filters, both 16 samples of latency. Not saved in presets. `render` takes a third argument `high`.
+
 Standalone window for screenshots: `cargo run --release --features demo --bin odd-diode-demo -- --backend dummy`.
 
 macOS installer: `scripts/make-pkg.sh`.

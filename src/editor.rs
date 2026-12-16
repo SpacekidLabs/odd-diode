@@ -11,7 +11,7 @@
 use crate::dsp::Rng;
 use crate::presets::{self, Library, Preset, FACTORY};
 use crate::update_check::{BannerStyle, UpdateCheck};
-use crate::{DiodeParam, OddDiodeParams, Shared, SCOPE};
+use crate::{DiodeParam, OddDiodeParams, QualityParam, Shared, SCOPE};
 use nih_plug::prelude::*;
 use nih_plug_egui::{create_egui_editor, egui::*, EguiState};
 use std::sync::Arc;
@@ -429,6 +429,37 @@ fn die(ui: &Ui, c: Pos2) {
     }
 }
 
+/// Oversampling: LOW (4x) | HIGH (8x), a two-part pill left of the presets.
+fn quality(ui: &mut Ui, at: At, setter: &ParamSetter, p: &OddDiodeParams) {
+    let whole = at.r(726., 11., 108., 32.);
+    ui.painter().rect(whole, 16, BG, Stroke::new(1.5, INK), StrokeKind::Inside);
+    let now = p.quality.value();
+    for (i, (q, name, hint)) in [
+        (QualityParam::Low, "LOW", "Low quality: 4x oversampling, light on CPU"),
+        (QualityParam::High, "HIGH", "High quality: 8x oversampling, less aliasing on high notes, about twice the CPU"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let r = Rect::from_min_size(whole.min + vec2(i as f32 * whole.width() / 2., 0.), vec2(whole.width() / 2., whole.height()));
+        let resp = ui.interact(r, Id::new(("quality", i)), Sense::click());
+        let on = now == q;
+        if on {
+            ui.painter().rect_filled(r.shrink(4.), 12, INK);
+        }
+        let ink = if on { BG } else if resp.hovered() { UP } else { MUTED };
+        ui.painter().text(r.center() - vec2(0., NUDGE * 0.4), Align2::CENTER_CENTER, name, bold(13.), ink);
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        if resp.on_hover_text(hint).clicked() && !on {
+            setter.begin_set_parameter(&p.quality);
+            setter.set_parameter(&p.quality, q);
+            setter.end_set_parameter(&p.quality);
+        }
+    }
+}
+
 fn header(ui: &mut Ui, at: At, setter: &ParamSetter, p: &OddDiodeParams, view: &mut View) {
     let title = ui.painter().text(at.p(24., HEAD / 2.), Align2::LEFT_CENTER, "ODD DIODE", bold(24.), INK);
     spacekidlabs(ui, pos2(title.right() + 18., at.p(0., HEAD / 2.).y), 0.36, INK);
@@ -437,6 +468,8 @@ fn header(ui: &mut Ui, at: At, setter: &ParamSetter, p: &OddDiodeParams, view: &
     let clean = name.trim_end_matches('*').to_string();
     let dirty = view.loaded.as_ref().is_some_and(|q| differs(q, &presets::capture(p)));
     let shown = if clean.is_empty() { "(no preset)".to_string() } else if dirty { format!("{clean} *") } else { clean.clone() };
+
+    quality(ui, at, setter, p);
 
     let box_r = at.r(850., 11., 230., 32.);
     ui.painter().rect(box_r, 16, BG, Stroke::new(1.5, INK), StrokeKind::Inside);
