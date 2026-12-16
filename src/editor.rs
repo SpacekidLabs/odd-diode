@@ -6,7 +6,7 @@
 //! output; the bottom half is the Down diode and shows the negative half. Each wave is drawn as
 //! nested contour lines inside a chamfered grid frame, the input dashed, and a dotted line marks
 //! where each side is clipping now. The odd harmonics sit on the zero band with H Drive, Blend,
-//! Tone, Mix and Output as black knobs. Header: title, LOW / HIGH (underlined), ‹ preset → on an
+//! Tone, Mix and Output as black knobs, and STUCK (the broken mode). Header: title, LOW / HIGH (underlined), ‹ preset → on an
 //! underline, Save, Random.
 //!
 //! Laid out at 1200 × 640 points and zoomed to the window.
@@ -370,6 +370,9 @@ fn show(ui: &mut Ui, setter: &ParamSetter, p: &OddDiodeParams, shared: &Shared, 
         painter.text(at.p(x + 10., mid + 26.), Align2::CENTER_CENTER, label, bold(11.), INK);
     }
     knob(ui, at, 362., mid, "H DRIVE", "hdrive", &p.h_drive, signed(p.h_drive.value(), " dB"), setter, "Drive into the harmonics");
+    let stuck = p.stuck.value();
+    let stuck_s = if stuck < 0.5 { "OFF".to_string() } else { format!("{:.1} ms", stuck / 100. * crate::STUCK_MAX * 1000.) };
+    knob(ui, at, 512., mid, "STUCK", "stuck", &p.stuck, stuck_s, setter, "Broken: a cracked diode latches at its knee for up to 6 ms and stutters (0 = healthy)");
     let tone = p.tone.value();
     let tone_s = if tone >= 1000. { format!("{:.1} kHz", tone / 1000.) } else { format!("{tone:.0} Hz") };
     let out_db = nih_plug::util::gain_to_db(p.output.value());
@@ -701,6 +704,7 @@ fn differs(a: &Preset, b: &Preset) -> bool {
             .chain(a.levels.iter().zip(b.levels.iter()).map(|(x, y)| (*x, *y)).collect::<Vec<_>>().iter())
             .any(|(x, y)| (x - y).abs() > 0.05)
         || (a.tone - b.tone).abs() > 5.
+        || (a.stuck - b.stuck).abs() > 0.5
 }
 
 /// Loads entry `i` of the menu (factory first, then the user's).
@@ -719,7 +723,7 @@ fn load(setter: &ParamSetter, p: &OddDiodeParams, view: &mut View, i: usize) {
     view.loaded = Some(q);
 }
 
-/// New diodes, drive, caps, bias, harmonics, blend and tone; Mix and Output stay.
+/// New diodes, drive, caps, bias, harmonics, blend, tone and sometimes Stuck; Mix and Output stay.
 fn random(setter: &ParamSetter, p: &OddDiodeParams, view: &mut View) {
     let r = &mut view.rng;
     let up = (r.uniform() * 3.) as usize % 3;
@@ -741,6 +745,7 @@ fn random(setter: &ParamSetter, p: &OddDiodeParams, view: &mut View) {
         tone: r.range(3_000., 14_000.),
         mix: p.mix.value(),
         output_db: nih_plug::util::gain_to_db(p.output.value()),
+        stuck: if r.chance(0.3) { r.range(10., 80.) } else { 0. },
     };
     presets::apply(setter, p, &q);
     if let Ok(mut n) = p.preset.write() {

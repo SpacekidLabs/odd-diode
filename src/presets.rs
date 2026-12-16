@@ -25,6 +25,9 @@ pub struct Preset {
     pub tone: f32,
     pub mix: f32,
     pub output_db: f32,
+    /// Stuck, %. Missing in presets saved before it existed: 0.
+    #[serde(default)]
+    pub stuck: f32,
 }
 
 const S: usize = 0;
@@ -33,7 +36,7 @@ const L: usize = 2;
 
 #[allow(clippy::too_many_arguments)]
 const fn q(name: &'static str, up: usize, down: usize, drive: f32, caps: (f32, f32), bias: f32, levels: [f32; 5], h_drive: f32, blend: f32, tone: f32) -> Preset {
-    Preset { name, up, down, drive, up_cap: caps.0, down_cap: caps.1, bias, levels, h_drive, blend, tone, mix: 100., output_db: -3. }
+    Preset { name, up, down, drive, up_cap: caps.0, down_cap: caps.1, bias, levels, h_drive, blend, tone, mix: 100., output_db: -3., stuck: 0. }
 }
 
 pub const FACTORY: &[Preset] = &[
@@ -47,6 +50,8 @@ pub const FACTORY: &[Preset] = &[
     q("Drum Crush", G, L, 28., (10., 68.), -30., [70., 50., 30., 20., 10.], 14., 25., 12_000.),
     q("Dark Bass", G, L, 22., (100., 100.), 10., [60., 40., 20., 0., 0.], 10., 20., 3_000.),
     q("Bell Tops", L, S, 16., (22., 22.), 0., [20., 40., 60., 80., 70.], 12., 50., 11_000.),
+    Preset { stuck: 50., ..q("Stuck Radio", G, L, 18., (22., 22.), 0., [80., 70., 60., 45., 35.], 12., 20., 8_200.) },
+    Preset { stuck: 85., output_db: -5., ..q("Stutter Bass", G, G, 26., (47., 47.), 10., [40., 20., 0., 0., 0.], 8., 10., 4_500.) },
 ];
 
 /// What the controls say now, as a preset.
@@ -65,6 +70,7 @@ pub fn capture(p: &OddDiodeParams) -> Preset {
         tone: p.tone.value(),
         mix: p.mix.value(),
         output_db: util::gain_to_db(p.output.value()),
+        stuck: p.stuck.value(),
     }
 }
 
@@ -91,6 +97,7 @@ pub fn apply(setter: &ParamSetter, p: &OddDiodeParams, q: &Preset) {
     set(setter, &p.tone, q.tone);
     set(setter, &p.mix, q.mix);
     set(setter, &p.output, util::db_to_gain(q.output_db));
+    set(setter, &p.stuck, q.stuck);
 }
 
 /// The settings the engine runs for a preset.
@@ -108,6 +115,7 @@ pub fn controls(q: &Preset) -> crate::engine::Controls {
         q.tone,
         q.mix,
         util::db_to_gain(q.output_db),
+        q.stuck,
     )
 }
 
@@ -132,7 +140,7 @@ pub fn from_json(text: &str) -> Option<(String, Preset)> {
     let ok = f.format == "odd-diode-preset"
         && p.up < 3
         && p.down < 3
-        && [p.drive, p.up_cap, p.down_cap, p.bias, p.h_drive, p.blend, p.tone, p.mix, p.output_db].iter().chain(p.levels.iter()).all(|v| v.is_finite());
+        && [p.drive, p.up_cap, p.down_cap, p.bias, p.h_drive, p.blend, p.tone, p.mix, p.output_db, p.stuck].iter().chain(p.levels.iter()).all(|v| v.is_finite());
     ok.then_some((f.name, p))
 }
 
@@ -247,6 +255,15 @@ mod tests {
         names.sort();
         names.dedup();
         assert_eq!(names.len(), FACTORY.len());
+    }
+
+    #[test]
+    fn a_preset_saved_before_stuck_loads_healthy() {
+        let mut json = to_json("Old", &FACTORY[0]);
+        json = json.replace(",\n    \"stuck\": 0.0", "");
+        assert!(!json.contains("stuck"), "{json}");
+        let (_, p) = from_json(&json).expect("loads");
+        assert_eq!(p.stuck, 0.);
     }
 
     #[test]

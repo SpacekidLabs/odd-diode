@@ -244,7 +244,7 @@ impl Voice {
         let norm = 1. / (Kind::Germanium.knee() + Kind::Led.knee());
         let levels = [0.8, 0.7, 0.6, 0.5, 0.4];
         for s in self.hi.iter_mut() {
-            let d = self.clip.process(*s * 15.85 * 0.5, &self.up, &self.down, dt) * norm;
+            let d = self.clip.process(*s * 15.85 * 0.5, &self.up, &self.down, dt, 0.) * norm;
             let mut hx = *s;
             if self.band_limit {
                 for p in self.lp.iter_mut() {
