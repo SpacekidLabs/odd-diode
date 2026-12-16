@@ -2,7 +2,8 @@
 
 | What | Where | License |
 |---|---|---|
-| Nunito Bold, by Vernon Adams | `assets/fonts/nunito-bold.ttf`, built into the editor | SIL Open Font License 1.1 |
+| Archivo Expanded Bold, by Omnibus-Type | `assets/fonts/archivo-expanded-bold.ttf`, built into the editor (license: `assets/fonts/archivo-OFL.txt`) | SIL Open Font License 1.1 |
+| Inter 800 (latin subset), by Rasmus Andersson | `assets/fonts/inter-latin-800-normal.ttf`, built into the editor | SIL Open Font License 1.1 |
 | Space Mono 400 (latin subset), by Colophon Foundry (the SpaceKidLabs wordmark) | `assets/fonts/space-mono-latin-400-normal.ttf`, built into the editor | SIL Open Font License 1.1 |
 | nih-plug, nih_plug_egui | Cargo dependency; patched copy in `vendor/nih_plug_egui` | ISC |
 | egui-baseview | patched copy in `vendor/egui-baseview` | MIT |

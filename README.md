@@ -13,7 +13,7 @@ The window is the wave cut in two. The top half is the Up diode and shows the po
 
 The diode circuit (an RC low-pass into a diode pair, solved per sample) and the harmonics run 4× oversampled. Latency: 16 samples. Stereo.
 
-The sound was picked by ear in four rounds (NAPKIN "Distortion · ear test"), and the window in three rounds of mockups (NAPKIN "ODD DIODE · mockups", E5 Soft).
+The sound was picked by ear in four rounds (NAPKIN "Distortion · ear test"), and the window in four rounds of mockups (NAPKIN "ODD DIODE · mockups", P3 Lavender sheet).
 
 ## Build
 

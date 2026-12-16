@@ -1,10 +1,12 @@
-//! ODD DIODE's window, from NAPKIN "ODD DIODE · mockups" round 3, E5 Soft (sketch-1797409700).
+//! ODD DIODE's window, from NAPKIN "ODD DIODE · mockups" round 4, P3 Lavender sheet
+//! (sketch-1797409700), after the poster in the /dev idea inbox.
 //!
-//! The window is the wave cut in two. The top half (peach) is the Up diode and shows only the
-//! positive half of the live output; the bottom half (sky) is the Down diode and shows the
-//! negative half. The input is the dashed line, and a dotted line marks where each side
-//! is clipping now. The odd harmonics sit on the zero line between them, with Blend,
-//! Tone, Mix and Output. Header: ‹ preset ›, Save (floppy) and Random (die).
+//! Charcoal header and zero band with lime rules; the two halves are lavender sheets with
+//! black engraving. The top half is the Up diode and shows only the positive half of the live
+//! output; the bottom half is the Down diode and shows the negative half. Each wave is drawn as
+//! nested contour lines inside a chamfered grid frame, the input dashed, and a dotted line marks
+//! where each side is clipping now. The odd harmonics sit on the zero band with H Drive, Blend,
+//! Tone, Mix and Output. Header: title, lime rule, LOW | HIGH quality, ‹ preset →, Save, Random.
 //!
 //! Laid out at 1200 × 640 points and zoomed to the window.
 
@@ -24,24 +26,29 @@ const LAYOUT_W: f32 = 1200.;
 const MIN_WIDTH: f32 = 760.;
 const MAX_WIDTH: f32 = 1800.;
 
-const BG: Color32 = Color32::from_rgb(251, 247, 243);
-const INK: Color32 = Color32::from_rgb(58, 51, 64);
-const MUTED: Color32 = Color32::from_rgb(132, 124, 138);
-const UP: Color32 = Color32::from_rgb(240, 120, 74);
-const UP_BG: Color32 = Color32::from_rgb(255, 228, 214);
-const DN: Color32 = Color32::from_rgb(63, 134, 214);
-const DN_BG: Color32 = Color32::from_rgb(220, 235, 250);
-const TRACK: Color32 = Color32::from_rgb(232, 226, 226);
+/// Charcoal.
+const BG: Color32 = Color32::from_rgb(0x16, 0x17, 0x19);
+/// Cream type on charcoal.
+const CREAM: Color32 = Color32::from_rgb(0xee, 0xe9, 0xdc);
+const DIM: Color32 = Color32::from_rgb(0x8d, 0x8b, 0x93);
+const LIME: Color32 = Color32::from_rgb(0xc9, 0xe6, 0x5c);
+/// The Up sheet, and the Down sheet a shade deeper.
+const LAV: Color32 = Color32::from_rgb(0xb9, 0x9b, 0xe8);
+const LAV_DN: Color32 = Color32::from_rgb(0xa8, 0x88, 0xdd);
+/// Engraving ink on the sheets, and its quiet text.
+const INK: Color32 = Color32::from_rgb(0x16, 0x17, 0x19);
+const INK_DIM: Color32 = Color32::from_rgb(0x3d, 0x2f, 0x55);
+/// Box lines on charcoal.
+const LINE: Color32 = Color32::from_rgb(0x2c, 0x2d, 0x31);
 
 // ---------------------------------------------------------------- layout (points)
-const HEAD: f32 = 54.;
-const UP_TOP: f32 = 54.;
-const ZERO_TOP: f32 = 305.;
-const ZERO_BOT: f32 = 390.;
+const HEAD: f32 = 64.;
+const ZERO_TOP: f32 = 302.;
+const ZERO_BOT: f32 = 386.;
 const BOTTOM: f32 = 640.;
 const WAVE_X: f32 = 340.;
-/// Nunito sits a little low in its line box: centred text is drawn this much higher.
-const NUDGE: f32 = 2.5;
+/// How tall a full-scale half-wave is drawn.
+const HALF_H: f32 = 216.;
 
 #[derive(Default)]
 enum Popup {
@@ -90,7 +97,7 @@ pub fn create(p: Arc<OddDiodeParams>, shared: Arc<Shared>) -> Option<Box<dyn Edi
             }
             CentralPanel::default().frame(Frame::NONE.fill(BG)).show(ctx, |ui| show(ui, setter, &p, &shared, view));
             resize_corner(ctx, &window);
-            update.show(ctx, BannerStyle { fill: BG, ink: INK, accent: UP, line: MUTED });
+            update.show(ctx, BannerStyle { fill: BG, ink: CREAM, accent: LIME, line: DIM });
         },
     )
 }
@@ -101,30 +108,69 @@ fn find(library: &Library, name: &str) -> Option<Preset> {
 
 fn style(ctx: &Context) {
     let mut fonts = FontDefinitions::default();
-    fonts.font_data.insert("nunito-bold".into(), Arc::new(FontData::from_static(include_bytes!("../assets/fonts/nunito-bold.ttf"))));
+    fonts.font_data.insert("inter".into(), Arc::new(FontData::from_static(include_bytes!("../assets/fonts/inter-latin-800-normal.ttf"))));
+    fonts.font_data.insert("wide".into(), Arc::new(FontData::from_static(include_bytes!("../assets/fonts/archivo-expanded-bold.ttf"))));
     fonts.font_data.insert("mono".into(), Arc::new(FontData::from_static(include_bytes!("../assets/fonts/space-mono-latin-400-normal.ttf"))));
-    fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "nunito-bold".into());
-    fonts.families.insert(FontFamily::Name("regular".into()), vec!["nunito-bold".into()]);
+    fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "inter".into());
+    fonts.families.insert(FontFamily::Name("wide".into()), vec!["wide".into(), "inter".into()]);
     fonts.families.insert(FontFamily::Name("mono".into()), vec!["mono".into()]);
     fonts.families.entry(FontFamily::Monospace).or_default().insert(0, "mono".into());
     ctx.set_fonts(fonts);
     let mut style = (*ctx.style()).clone();
-    style.visuals = Visuals::light();
-    style.visuals.override_text_color = Some(INK);
+    style.visuals = Visuals::dark();
+    style.visuals.override_text_color = Some(CREAM);
     style.visuals.panel_fill = BG;
     style.visuals.window_fill = BG;
-    style.visuals.window_stroke = Stroke::new(1., INK);
-    style.visuals.extreme_bg_color = Color32::WHITE;
-    style.visuals.selection.bg_fill = UP_BG;
+    style.visuals.window_stroke = Stroke::new(1., LIME);
+    style.visuals.window_corner_radius = CornerRadius::ZERO;
+    style.visuals.extreme_bg_color = LINE;
+    style.visuals.selection.bg_fill = LIME;
     style.visuals.selection.stroke = Stroke::new(1., INK);
+    style.visuals.widgets.inactive.weak_bg_fill = LINE;
+    style.visuals.widgets.inactive.corner_radius = CornerRadius::ZERO;
+    style.visuals.widgets.hovered.weak_bg_fill = LIME;
+    style.visuals.widgets.hovered.fg_stroke = Stroke::new(1., INK);
+    style.visuals.widgets.hovered.corner_radius = CornerRadius::ZERO;
+    style.visuals.widgets.active.corner_radius = CornerRadius::ZERO;
     ctx.set_style(style);
 }
 
+/// Inter ExtraBold: labels and small numbers.
 fn bold(size: f32) -> FontId {
     FontId::proportional(size)
 }
-fn regular(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name("regular".into()))
+/// Archivo Expanded Bold: the poster type.
+fn wide(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("wide".into()))
+}
+
+/// Text with extra space between letters (the poster's tracked capitals). Returns its rect.
+fn spaced(ui: &Ui, pos: Pos2, align: Align2, text: &str, font: FontId, color: Color32, track: f32) -> Rect {
+    let painter = ui.painter();
+    let glyphs: Vec<_> = text.chars().map(|c| painter.layout_no_wrap(c.to_string(), font.clone(), color)).collect();
+    let w: f32 = glyphs.iter().map(|g| g.size().x).sum::<f32>() + track * (glyphs.len().max(1) - 1) as f32;
+    let h = glyphs.iter().map(|g| g.size().y).fold(0., f32::max);
+    let rect = align.anchor_size(pos, vec2(w, h));
+    let mut x = rect.left();
+    for g in glyphs {
+        let gw = g.size().x;
+        painter.galley(pos2(x, rect.top()), g, color);
+        x += gw + track;
+    }
+    rect
+}
+
+/// A rectangle with its top-left and bottom-right corners cut off (the poster's frames).
+fn cham(r: Rect, c: f32) -> Vec<Pos2> {
+    vec![pos2(r.left() + c, r.top()), r.right_top(), pos2(r.right(), r.bottom() - c), pos2(r.right() - c, r.bottom()), r.left_bottom(), pos2(r.left(), r.top() + c)]
+}
+
+fn cham_fill(ui: &Ui, r: Rect, c: f32, fill: Color32) {
+    ui.painter().add(Shape::convex_polygon(cham(r, c), fill, Stroke::NONE));
+}
+
+fn cham_stroke(ui: &Ui, r: Rect, c: f32, stroke: Stroke) {
+    ui.painter().add(Shape::closed_line(cham(r.shrink(stroke.width / 2.), c), stroke));
 }
 
 /// Points → this frame's screen.
@@ -210,20 +256,20 @@ fn drag(ui: &mut Ui, rect: Rect, id: &str, p: &FloatParam, setter: &ParamSetter,
     response.on_hover_text(hint)
 }
 
-/// A labelled slider row: name, track with a round thumb, value.
+/// A slider row on a sheet: name, a thin black track, a black block thumb, value.
 #[allow(clippy::too_many_arguments)]
-fn slider(ui: &mut Ui, at: At, y: f32, label: &str, p: &FloatParam, setter: &ParamSetter, color: Color32, hint: &str) {
-    ui.painter().text(at.p(24., y - NUDGE), Align2::LEFT_CENTER, label, bold(14.), INK);
-    let track = at.r(104., y - 3., 138., 6.);
-    let hit = track.expand2(vec2(10., 10.));
-    let r = drag(ui, hit, &label_id(label, color), p, setter, false, hint);
+fn slider(ui: &mut Ui, at: At, y: f32, label: &str, id: &str, p: &FloatParam, value: String, setter: &ParamSetter, hint: &str) {
+    ui.painter().text(at.p(24., y), Align2::LEFT_CENTER, label, bold(13.), INK_DIM);
+    let track = at.r(96., y - 1., 136., 2.);
+    let r = drag(ui, track.expand2(vec2(8., 10.)), id, p, setter, false, hint);
     let v = p.unmodulated_normalized_value();
+    let hot = r.hovered() || r.dragged();
     let painter = ui.painter();
-    painter.rect_filled(track, 3, TRACK);
-    painter.rect_filled(Rect::from_min_max(track.min, pos2(track.left() + track.width() * v, track.bottom())), 3, color);
-    let thumb = pos2(track.left() + track.width() * v, track.center().y);
-    painter.circle(thumb, if r.hovered() || r.dragged() { 10. } else { 9. }, color, Stroke::new(2., Color32::WHITE));
-    painter.text(at.p(316., y), Align2::RIGHT_CENTER, p.to_string(), regular(14.), if r.dragged() { color } else { INK });
+    painter.rect_filled(track, 0, INK);
+    let x = track.left() + track.width() * v;
+    painter.rect_filled(Rect::from_min_max(pos2(track.left(), track.top() - 1.), pos2(x, track.bottom() + 1.)), 0, INK);
+    painter.rect_filled(Rect::from_center_size(pos2(x, track.center().y), vec2(if hot { 12. } else { 10. }, 18.)), 0, INK);
+    painter.text(at.p(316., y), Align2::RIGHT_CENTER, value, bold(13.), INK);
 }
 
 fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
@@ -231,29 +277,27 @@ fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
 }
 
-fn label_id(label: &str, color: Color32) -> String {
-    format!("{label}-{:?}", color)
-}
-
-/// The three diodes as round radio buttons, one per line.
-fn radio(ui: &mut Ui, at: At, y: f32, p: &EnumParam<DiodeParam>, setter: &ParamSetter, color: Color32, side: &str) {
+/// The three diodes as chamfered tabs: SI | GE | LED.
+fn picker(ui: &mut Ui, at: At, y: f32, p: &EnumParam<DiodeParam>, setter: &ParamSetter, sheet: Color32, side: &str) {
+    let w = (292. - 12.) / 3.;
     for (i, d) in DiodeParam::ALL.iter().enumerate() {
-        let row = at.r(20., y + i as f32 * 21. - 9., 200., 19.);
-        let r = ui.interact(row, Id::new(("radio", side, i)), Sense::click());
+        let rect = at.r(24. + i as f32 * (w + 6.), y, w, 34.);
+        let r = ui.interact(rect, Id::new(("pick", side, i)), Sense::click());
         let on = p.value() == *d;
-        let c = at.p(30., y + i as f32 * 21.);
-        let painter = ui.painter();
         if on {
-            painter.circle_filled(c, 7., color);
+            cham_fill(ui, rect, 7., INK);
         } else {
-            painter.circle_stroke(c, 6., Stroke::new(1.6, if r.hovered() { color } else { INK }));
+            if r.hovered() {
+                cham_fill(ui, rect, 7., mix(sheet, INK, 0.12));
+            }
+            cham_stroke(ui, rect, 7., Stroke::new(1.5, INK));
         }
         let name = match d {
-            DiodeParam::Silicon => "Silicon",
-            DiodeParam::Germanium => "Germanium",
+            DiodeParam::Silicon => "SI",
+            DiodeParam::Germanium => "GE",
             DiodeParam::Led => "LED",
         };
-        painter.text(at.p(46., y + i as f32 * 21. - NUDGE), Align2::LEFT_CENTER, name, bold(15.), if on { INK } else { MUTED });
+        ui.painter().text(rect.center(), Align2::CENTER_CENTER, name, bold(14.), if on { sheet } else { INK_DIM });
         if r.hovered() {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }
@@ -270,71 +314,95 @@ fn radio(ui: &mut Ui, at: At, y: f32, p: &EnumParam<DiodeParam>, setter: &ParamS
     }
 }
 
+fn signed(v: f32, unit: &str) -> String {
+    let s = if v.abs() < 9.95 && v.fract().abs() > 0.05 { format!("{:.1}", v.abs()) } else { format!("{:.0}", v.abs()) };
+    format!("{}{s}{unit}", if v < -0.05 { "−" } else { "+" })
+}
+
 fn show(ui: &mut Ui, setter: &ParamSetter, p: &OddDiodeParams, shared: &Shared, view: &mut View) {
     let at = At(ui.max_rect().min.to_vec2());
     let painter = ui.painter().clone();
 
-    // ---- the two halves
-    painter.rect_filled(at.r(0., UP_TOP, LAYOUT_W, ZERO_TOP - UP_TOP), 0, UP_BG);
-    painter.rect_filled(at.r(0., ZERO_BOT, LAYOUT_W, BOTTOM - ZERO_BOT), 0, DN_BG);
+    // ---- the two sheets
+    painter.rect_filled(at.r(0., HEAD, LAYOUT_W, ZERO_TOP - HEAD), 0, LAV);
+    painter.rect_filled(at.r(0., ZERO_BOT, LAYOUT_W, BOTTOM - ZERO_BOT), 0, LAV_DN);
 
     wave(ui, at, shared, view, p);
 
     // ---- Up
-    painter.text(at.p(24., 80.), Align2::LEFT_CENTER, "UP  ·  POSITIVE HALF", bold(13.), UP);
-    radio(ui, at, 108., &p.up, setter, UP, "up");
-    slider(ui, at, 186., "Drive", &p.drive, setter, UP, "Drive into the diodes, for both halves");
-    slider(ui, at, 216., "Cap", &p.up_cap, setter, UP, "The capacitor on the top half: bigger is darker");
+    spaced(ui, at.p(24., 90.), Align2::LEFT_CENTER, "/ UP · POSITIVE HALF", wide(11.), INK, 1.6);
+    picker(ui, at, 112., &p.up, setter, LAV, "up");
+    slider(ui, at, 169., "Drive", "drive", &p.drive, signed(p.drive.value(), " dB"), setter, "Drive into the diodes, for both halves");
+    slider(ui, at, 199., "Cap", "upcap", &p.up_cap, format!("{:.0} nF", p.up_cap.value()), setter, "The capacitor on the top half: bigger is darker");
 
     // ---- Down
-    painter.text(at.p(24., 416.), Align2::LEFT_CENTER, "DOWN  ·  NEGATIVE HALF", bold(13.), DN);
-    radio(ui, at, 444., &p.down, setter, DN, "down");
-    slider(ui, at, 522., "Bias", &p.bias, setter, DN, "Pushes the wave toward one diode: + into the Up diode, − into the Down diode");
-    slider(ui, at, 552., "Cap", &p.down_cap, setter, DN, "The capacitor on the bottom half: bigger is darker");
+    spaced(ui, at.p(24., 412.), Align2::LEFT_CENTER, "// DOWN · NEGATIVE HALF", wide(11.), INK, 1.6);
+    picker(ui, at, 434., &p.down, setter, LAV_DN, "down");
+    slider(ui, at, 491., "Bias", "bias", &p.bias, signed(p.bias.value(), "%"), setter, "Pushes the wave toward one diode: + into the Up diode, − into the Down diode");
+    slider(ui, at, 521., "Cap", "downcap", &p.down_cap, format!("{:.0} nF", p.down_cap.value()), setter, "The capacitor on the bottom half: bigger is darker");
 
-    // ---- zero band: harmonics and output
+    // ---- zero band: charcoal between two lime rules
+    painter.rect_filled(at.r(0., ZERO_TOP, LAYOUT_W, ZERO_BOT - ZERO_TOP), 0, BG);
+    painter.rect_filled(at.r(0., ZERO_TOP, LAYOUT_W, 2.), 0, LIME);
+    painter.rect_filled(at.r(0., ZERO_BOT - 2., LAYOUT_W, 2.), 0, LIME);
     let mid = (ZERO_TOP + ZERO_BOT) / 2.;
-    painter.text(at.p(24., mid), Align2::LEFT_CENTER, "ODD HARMONICS", bold(13.), INK);
+    spaced(ui, at.p(24., mid - 8.), Align2::LEFT_CENTER, "ODD", wide(12.), LIME, 1.8);
+    spaced(ui, at.p(24., mid + 8.), Align2::LEFT_CENTER, "HARMONICS", wide(12.), LIME, 1.8);
     for (i, (h, name)) in p.harmonics().iter().zip(["3", "5", "7", "9", "11"]).enumerate() {
-        let x = 176. + i as f32 * 38.;
-        let bar = at.r(x, mid - 30., 22., 44.);
+        let x = 165. + i as f32 * 34.;
+        let bar = at.r(x, mid - 34., 20., 46.);
         let r = drag(ui, bar.expand2(vec2(6., 4.)), &format!("h{name}"), h, setter, true, &format!("The {name}th harmonic: drag up or down"));
         let v = h.unmodulated_normalized_value();
+        let hot = r.hovered() || r.dragged();
         let painter = ui.painter();
-        painter.rect_filled(bar, 4, TRACK);
-        painter.rect_filled(Rect::from_min_max(pos2(bar.left(), bar.bottom() - bar.height() * v), bar.max), 4, if r.hovered() || r.dragged() { UP } else { INK });
-        painter.text(at.p(x + 11., mid + 24.), Align2::CENTER_CENTER, if r.hovered() || r.dragged() { format!("{:.0}", h.value()) } else { name.to_string() }, bold(12.), INK);
+        painter.rect_stroke(bar, 0, Stroke::new(1., if hot { DIM } else { LINE }), StrokeKind::Inside);
+        let top = bar.bottom() - bar.height() * v;
+        let mut y = bar.bottom() - 2.;
+        while y > top + 1. {
+            painter.line_segment([pos2(bar.left(), y), pos2(bar.right(), y)], Stroke::new(2., LAV));
+            y -= 4.;
+        }
+        if v > 0.005 {
+            painter.rect_filled(Rect::from_min_size(pos2(bar.left(), top), vec2(bar.width(), 2.5)), 0, LIME);
+        }
+        let label = if hot { format!("{:.0}", h.value()) } else { name.to_string() };
+        painter.text(at.p(x + 10., mid + 25.), Align2::CENTER_CENTER, label, bold(11.), if hot { LIME } else { DIM });
     }
-    number(ui, at, 418., mid, "H DRIVE", &p.h_drive, setter, "Drive into the harmonics");
-    let outs: [(&str, &FloatParam, &str); 4] = [
-        ("BLEND", &p.blend, "0 % all diode, 100 % all odd harmonics"),
-        ("TONE", &p.tone, "Low-pass after the distortion"),
-        ("MIX", &p.mix, "Clean against distorted"),
-        ("OUT", &p.output, "Output level"),
+    number(ui, at, 351., Align2::LEFT_CENTER, mid, "H DRIVE", "hdrive", &p.h_drive, signed(p.h_drive.value(), " dB"), setter, "Drive into the harmonics");
+    let tone = p.tone.value();
+    let tone_s = if tone >= 1000. { format!("{:.1} kHz", tone / 1000.) } else { format!("{tone:.0} Hz") };
+    let out_db = nih_plug::util::gain_to_db(p.output.value());
+    let outs: [(f32, &str, &str, &FloatParam, String, &str); 4] = [
+        (835., "BLEND", "blend", &p.blend, format!("{:.0}% ODD", p.blend.value()), "0% all diode, 100% all odd harmonics"),
+        (955., "TONE", "tone", &p.tone, tone_s, "Low-pass after the distortion"),
+        (1055., "MIX", "mix", &p.mix, format!("{:.0}%", p.mix.value()), "Clean against distorted"),
+        (1176., "OUT", "out", &p.output, format!("{}{:.1} dB", if out_db < -0.05 { "−" } else if out_db > 0.05 { "+" } else { "" }, out_db.abs()), "Output level"),
     ];
-    for (i, (label, param, hint)) in outs.iter().enumerate() {
-        number(ui, at, 832. + i as f32 * 96., mid, label, param, setter, hint);
+    for (x, label, id, param, value, hint) in outs {
+        number(ui, at, x, Align2::RIGHT_CENTER, mid, label, id, param, value, setter, hint);
     }
 
     // ---- header (last, so its menu sits on top)
+    painter.rect_filled(at.r(0., 0., LAYOUT_W, HEAD), 0, BG);
     header(ui, at, setter, p, view);
 }
 
+/// A label over a big wide number on the zero band; drag up or down.
 #[allow(clippy::too_many_arguments)]
-fn number(ui: &mut Ui, at: At, x: f32, mid: f32, label: &str, p: &FloatParam, setter: &ParamSetter, hint: &str) {
-    let rect = at.r(x - 44., mid - 24., 88., 48.);
-    let r = drag(ui, rect, label, p, setter, true, &format!("{hint} (drag up or down)"));
-    let hot = r.hovered() || r.dragged();
+fn number(ui: &mut Ui, at: At, x: f32, align: Align2, mid: f32, label: &str, id: &str, p: &FloatParam, value: String, setter: &ParamSetter, hint: &str) {
     let painter = ui.painter();
-    if hot {
-        painter.rect_filled(rect, 10, mix(BG, UP, 0.12));
-    }
-    painter.text(at.p(x, mid - 10.), Align2::CENTER_CENTER, label, bold(11.), INK);
-    let value = p.to_string().replace(" %", "%").replace("-", "−");
-    painter.text(at.p(x, mid + 10.), Align2::CENTER_CENTER, value, bold(17.), if r.dragged() { UP } else { INK });
+    let shown = painter.layout_no_wrap(value.clone(), wide(19.), CREAM);
+    let w = shown.size().x.max(70.);
+    let left = if align == Align2::LEFT_CENTER { x } else { x - w };
+    let rect = at.r(left - 6., mid - 30., w + 12., 56.);
+    let r = drag(ui, rect, id, p, setter, true, &format!("{hint} (drag up or down)"));
+    let hot = r.hovered() || r.dragged();
+    spaced(ui, at.p(x, mid - 13.), align, label, bold(10.), if hot { LIME } else { DIM }, 1.6);
+    ui.painter().text(at.p(x, mid + 9.), align, value, wide(19.), if hot { LIME } else { CREAM });
 }
 
-/// The live wave: its positive half in the Up half, its negative half in the Down half.
+/// The live wave as engraving: its positive half on the Up sheet, its negative half on the Down
+/// sheet, each in a chamfered grid frame.
 fn wave(ui: &Ui, at: At, shared: &Shared, view: &mut View, p: &OddDiodeParams) {
     shared.read(&mut view.input, &mut view.output);
     let (inp, out) = (&view.input[..], &view.output[..]);
@@ -344,95 +412,118 @@ fn wave(ui: &Ui, at: At, shared: &Shared, view: &mut View, p: &OddDiodeParams) {
     let len = (period * 2).clamp(240, SCOPE - 1);
     let start = rising.iter().rev().find(|&&i| i + len < SCOPE).copied().unwrap_or(SCOPE - 1 - len);
     let w = LAYOUT_W - WAVE_X;
-    let half_h = 220.;
     let x = |i: usize| WAVE_X + (i - start) as f32 / len as f32 * w;
     let peak_in = inp[start..start + len].iter().fold(0f32, |a, v| a.max(v.abs()));
     let quiet = peak_in < 1e-4;
+    let step = (len / 430).max(1);
 
-    for (side, color, base, sign) in [(0, UP, ZERO_TOP, 1f32), (1, DN, ZERO_BOT, -1f32)] {
-        let y = |v: f32| base - sign * (v * sign).max(0.).min(1.05) * half_h;
-        let mut line: Vec<Pos2> = Vec::with_capacity(len + 2);
-        let mut fill: Vec<Pos2> = Vec::with_capacity(len + 2);
-        let step = (len / 900).max(1);
+    for (side, sheet, base, sign, frame) in [(0, LAV, ZERO_TOP, 1f32, at.r(WAVE_X + 4., HEAD + 8., w - 14., ZERO_TOP - HEAD - 12.)), (1, LAV_DN, ZERO_BOT, -1f32, at.r(WAVE_X + 4., ZERO_BOT + 4., w - 14., BOTTOM - ZERO_BOT - 12.))] {
+        // Grid every 32 points from the zero line, clipped to the chamfered frame.
+        let c = 22.;
+        let grid = Stroke::new(1., mix(sheet, INK, 0.2));
+        let mut gx = frame.left();
+        while gx <= frame.right() {
+            let top = frame.top() + (c - (gx - frame.left())).max(0.);
+            let bot = frame.bottom() - (gx - (frame.right() - c)).max(0.);
+            ui.painter().line_segment([pos2(gx, top), pos2(gx, bot)], grid);
+            gx += 32.;
+        }
+        let zero = at.p(0., base).y;
+        let mut gy = zero;
+        loop {
+            if gy >= frame.top() && gy <= frame.bottom() {
+                let l = frame.left() + (c - (gy - frame.top())).max(0.);
+                let r = frame.right() - (gy - (frame.bottom() - c)).max(0.);
+                ui.painter().line_segment([pos2(l, gy), pos2(r, gy)], grid);
+            }
+            gy -= sign * 32.;
+            if gy < frame.top() - 1. || gy > frame.bottom() + 1. {
+                break;
+            }
+        }
+        cham_stroke(ui, frame, c, Stroke::new(1.5, mix(sheet, INK, 0.7)));
+
+        // The output half, engraved: the same curve scaled 1/18 .. 18/18, darker toward the top.
+        let y = |v: f32, k: f32| base - sign * (v * sign).max(0.).min(1.05) * HALF_H * k;
         let mut reach = 0f32;
-        for i in (start..start + len).step_by(step) {
-            let v = out[i];
-            reach = reach.max(v * sign);
-            let pt = at.p(x(i), y(v));
-            line.push(pt);
-            fill.push(pt);
+        let pts: Vec<(f32, f32)> = (start..start + len)
+            .step_by(step)
+            .map(|i| {
+                reach = reach.max(out[i] * sign);
+                (x(i), out[i])
+            })
+            .collect();
+        const N: usize = 18;
+        for j in 1..N {
+            let k = j as f32 / N as f32;
+            let line: Vec<Pos2> = pts.iter().map(|&(px, v)| at.p(px, y(v, k))).collect();
+            ui.painter().add(Shape::line(line, Stroke::new(1.1, mix(sheet, INK, 0.35 + 0.5 * k))));
         }
-        // Fill: the wave's half closed along the zero line, drawn as thin columns (egui fills
-        // only convex shapes).
-        // Opaque mixes: see-through colours come out wrong in the plugin window.
-        let color_fill = mix(if side == 0 { UP_BG } else { DN_BG }, color, 0.28);
-        let dash = mix(if side == 0 { UP_BG } else { DN_BG }, color, 0.6);
-        for pt in &fill {
-            let zero = at.p(pt.x, base).y;
-            if (pt.y - zero).abs() > 0.5 {
-                ui.painter().line_segment([*pt, pos2(pt.x, zero)], Stroke::new(w / fill.len() as f32 + 0.6, color_fill));
-            }
-        }
-        ui.painter().add(Shape::line(line, Stroke::new(3., color)));
+        let line: Vec<Pos2> = pts.iter().map(|&(px, v)| at.p(px, y(v, 1.))).collect();
+        ui.painter().add(Shape::line(line, Stroke::new(2.6, INK)));
         // The input, dashed.
-        let dashed: Vec<Pos2> = (start..start + len).step_by(step).map(|i| at.p(x(i), y(inp[i]))).collect();
-        for seg in dashed.chunks(6).step_by(2) {
+        let dashed: Vec<Pos2> = (start..start + len).step_by(step).map(|i| at.p(x(i), y(inp[i], 1.))).collect();
+        for seg in dashed.chunks(4).step_by(2) {
             if seg.len() > 1 {
-                ui.painter().add(Shape::line(seg.to_vec(), Stroke::new(1.5, dash)));
+                ui.painter().add(Shape::line(seg.to_vec(), Stroke::new(1.3, mix(sheet, INK, 0.45))));
             }
         }
-        // Where this side reaches now (falls slowly): the clip line.
+        // Where this side reaches now (falls slowly): the knee line.
         view.reach[side] = if quiet { view.reach[side] * 0.97 } else { reach.max(view.reach[side] * 0.985) };
-        let ly = y(sign * view.reach[side].min(1.05));
+        let ly = y(sign * view.reach[side].min(1.05), 1.);
         if view.reach[side] > 0.02 {
-            for k in 0..((LAYOUT_W - WAVE_X) / 8.) as usize {
-                let x0 = WAVE_X + k as f32 * 8.;
-                ui.painter().circle_filled(at.p(x0, ly), 1., color);
+            let mut x0 = WAVE_X;
+            while x0 < LAYOUT_W - 14. {
+                ui.painter().line_segment([at.p(x0, ly), at.p(x0 + 2., ly)], Stroke::new(1.3, INK));
+                x0 += 7.;
             }
             let kind = if side == 0 { p.up.value() } else { p.down.value() };
             let name = match kind {
-                DiodeParam::Silicon => "silicon knee",
-                DiodeParam::Germanium => "germanium knee",
-                DiodeParam::Led => "LED knee",
+                DiodeParam::Silicon => "SI KNEE",
+                DiodeParam::Germanium => "GE KNEE",
+                DiodeParam::Led => "LED KNEE",
             };
-            let ty = if side == 0 { ly - 10. } else { ly + 12. };
-            ui.painter().text(at.p(LAYOUT_W - 12., ty), Align2::RIGHT_CENTER, name, bold(12.), color);
+            let ty = if side == 0 { ly - 12. } else { ly + 13. };
+            spaced(ui, at.p(LAYOUT_W - 24., ty), Align2::RIGHT_CENTER, name, bold(11.), INK, 2.);
         }
     }
     if quiet {
-        ui.painter().text(at.p(WAVE_X + w / 2., ZERO_TOP - 30.), Align2::CENTER_CENTER, "play something", regular(14.), MUTED);
+        spaced(ui, at.p(WAVE_X + w / 2., ZERO_TOP - 40.), Align2::CENTER_CENTER, "PLAY SOMETHING", bold(12.), INK_DIM, 2.);
     }
 }
 
 // ---------------------------------------------------------------- header
 
-fn icon_button(ui: &Ui, rect: Rect, id: &str) -> Response {
+/// A chamfered square icon button, cream outline; lime when hovered.
+fn icon_button(ui: &Ui, rect: Rect, id: &str) -> (Response, Color32) {
     let r = ui.interact(rect, Id::new(id), Sense::click());
-    let fill = if r.is_pointer_button_down_on() { UP_BG } else if r.hovered() { Color32::WHITE } else { BG };
-    ui.painter().rect(rect, 14, fill, Stroke::new(1.5, INK), StrokeKind::Inside);
-    if r.hovered() {
+    let hot = r.hovered() || r.is_pointer_button_down_on();
+    if hot {
+        cham_fill(ui, rect, 8., LIME);
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    } else {
+        cham_stroke(ui, rect, 8., Stroke::new(1.5, CREAM));
     }
-    r
+    (r, if hot { INK } else { CREAM })
 }
 
-fn floppy(ui: &Ui, c: Pos2) {
-    let s = Stroke::new(1.6, INK);
+fn floppy(ui: &Ui, c: Pos2, ink: Color32) {
+    let s = Stroke::new(1.6, ink);
     let p = |x: f32, y: f32| c + vec2(x, y);
     ui.painter().add(Shape::line(vec![p(-7., -7.), p(4., -7.), p(7., -4.), p(7., 7.), p(-7., 7.), p(-7., -7.)], s));
     ui.painter().add(Shape::line(vec![p(-4., -7.), p(-4., -2.), p(3., -2.), p(3., -7.)], s));
 }
 
-fn die(ui: &Ui, c: Pos2) {
+fn die(ui: &Ui, c: Pos2, ink: Color32) {
     for (x, y) in [(-4., -4.), (4., -4.), (0., 0.), (-4., 4.), (4., 4.)] {
-        ui.painter().circle_filled(c + vec2(x, y), 1.8, INK);
+        ui.painter().circle_filled(c + vec2(x, y), 1.8, ink);
     }
 }
 
-/// Oversampling: LOW (4x) | HIGH (8x), a two-part pill left of the presets.
+/// Oversampling: LOW (4x) | HIGH (8x), a chamfered two-part switch left of the presets.
 fn quality(ui: &mut Ui, at: At, setter: &ParamSetter, p: &OddDiodeParams) {
-    let whole = at.r(726., 11., 108., 32.);
-    ui.painter().rect(whole, 16, BG, Stroke::new(1.5, INK), StrokeKind::Inside);
+    let whole = at.r(572., 14., 114., 36.);
+    cham_stroke(ui, whole, 9., Stroke::new(1.5, CREAM));
     let now = p.quality.value();
     for (i, (q, name, hint)) in [
         (QualityParam::Low, "LOW", "Low quality: 4x oversampling, light on CPU"),
@@ -445,10 +536,10 @@ fn quality(ui: &mut Ui, at: At, setter: &ParamSetter, p: &OddDiodeParams) {
         let resp = ui.interact(r, Id::new(("quality", i)), Sense::click());
         let on = now == q;
         if on {
-            ui.painter().rect_filled(r.shrink(4.), 12, INK);
+            cham_fill(ui, r.shrink(4.), 6., LIME);
         }
-        let ink = if on { BG } else if resp.hovered() { UP } else { MUTED };
-        ui.painter().text(r.center() - vec2(0., NUDGE * 0.4), Align2::CENTER_CENTER, name, bold(13.), ink);
+        let ink = if on { INK } else if resp.hovered() { LIME } else { DIM };
+        spaced(ui, r.center(), Align2::CENTER_CENTER, name, bold(12.), ink, 1.);
         if resp.hovered() {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }
@@ -461,25 +552,37 @@ fn quality(ui: &mut Ui, at: At, setter: &ParamSetter, p: &OddDiodeParams) {
 }
 
 fn header(ui: &mut Ui, at: At, setter: &ParamSetter, p: &OddDiodeParams, view: &mut View) {
-    let title = ui.painter().text(at.p(24., HEAD / 2.), Align2::LEFT_CENTER, "ODD DIODE", bold(24.), INK);
-    spacekidlabs(ui, pos2(title.right() + 18., at.p(0., HEAD / 2.).y), 0.36, INK);
+    let title = ui.painter().text(at.p(24., HEAD / 2.), Align2::LEFT_CENTER, "ODD DIODE.", wide(30.), CREAM);
+    ui.painter().rect_filled(Rect::from_min_max(pos2(title.right() + 18., at.p(0., HEAD / 2. - 2.5).y), at.p(554., HEAD / 2. + 2.5)), 0, LIME);
 
     let name = p.preset.read().map(|n| n.clone()).unwrap_or_default();
     let clean = name.trim_end_matches('*').to_string();
     let dirty = view.loaded.as_ref().is_some_and(|q| differs(q, &presets::capture(p)));
-    let shown = if clean.is_empty() { "(no preset)".to_string() } else if dirty { format!("{clean} *") } else { clean.clone() };
+    let shown = if clean.is_empty() { "(NO PRESET)".to_string() } else if dirty { format!("{} *", clean.to_uppercase()) } else { clean.to_uppercase() };
 
     quality(ui, at, setter, p);
 
-    let box_r = at.r(850., 11., 230., 32.);
-    ui.painter().rect(box_r, 16, BG, Stroke::new(1.5, INK), StrokeKind::Inside);
-    let prev = ui.interact(Rect::from_min_size(box_r.min, vec2(32., box_r.height())), Id::new("prev"), Sense::click());
-    let next = ui.interact(Rect::from_min_size(box_r.right_top() - vec2(32., 0.), vec2(32., box_r.height())), Id::new("next"), Sense::click());
-    let mid = ui.interact(box_r.shrink2(vec2(32., 0.)), Id::new("preset"), Sense::click());
-    for (r, s, off) in [(&prev, "‹", 6.), (&next, "›", -6.)] {
-        ui.painter().text(r.rect.center() + vec2(off, -1.), Align2::CENTER_CENTER, s, bold(18.), if r.hovered() { UP } else { INK });
+    // ‹ PRESET → : a lime chamfered block.
+    let box_r = at.r(700., 14., 250., 36.);
+    cham_fill(ui, box_r, 10., LIME);
+    let prev = ui.interact(Rect::from_min_size(box_r.min, vec2(34., box_r.height())), Id::new("prev"), Sense::click());
+    let next = ui.interact(Rect::from_min_size(box_r.right_top() - vec2(34., 0.), vec2(34., box_r.height())), Id::new("next"), Sense::click());
+    let mid = ui.interact(box_r.shrink2(vec2(34., 0.)), Id::new("preset"), Sense::click());
+    for (i, r) in [&prev, &next].into_iter().enumerate() {
+        if r.hovered() {
+            ui.painter().rect_filled(r.rect.shrink2(vec2(4., 6.)), 0, mix(LIME, INK, 0.15));
+        }
+        // ‹ back, → next (drawn: the arrow is not in the font's latin subset).
+        let c = r.rect.center();
+        let s = Stroke::new(2., INK);
+        if i == 0 {
+            ui.painter().add(Shape::line(vec![c + vec2(2., -5.), c + vec2(-3., 0.), c + vec2(2., 5.)], s));
+        } else {
+            ui.painter().line_segment([c + vec2(-6., 0.), c + vec2(6., 0.)], s);
+            ui.painter().add(Shape::line(vec![c + vec2(1., -5.), c + vec2(6., 0.), c + vec2(1., 5.)], s));
+        }
     }
-    ui.painter().text(box_r.center(), Align2::CENTER_CENTER, &shown, bold(15.), if mid.hovered() { UP } else { INK });
+    spaced(ui, box_r.center(), Align2::CENTER_CENTER, &shown, bold(14.), if mid.hovered() { INK_DIM } else { INK }, 0.6);
     if mid.hovered() || prev.hovered() || next.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
@@ -496,16 +599,19 @@ fn header(ui: &mut Ui, at: At, setter: &ParamSetter, p: &OddDiodeParams, view: &
         view.library.refresh();
         view.popup = if matches!(view.popup, Popup::Menu) { Popup::None } else { Popup::Menu };
     }
-    let save = at.r(1092., 10., 34., 34.);
-    if icon_button(ui, save, "save").on_hover_text("Save preset").clicked() {
+    let save = at.r(967., 14., 36., 36.);
+    let (r, ink) = icon_button(ui, save, "save");
+    if r.on_hover_text("Save preset").clicked() {
         view.popup = Popup::Save(if FACTORY.iter().any(|q| q.name == clean) { String::new() } else { clean.clone() });
     }
-    floppy(ui, save.center());
-    let dice = at.r(1138., 10., 34., 34.);
-    if icon_button(ui, dice, "random").on_hover_text("Random: new diodes, drive and harmonics (Mix and Out stay)").clicked() {
+    floppy(ui, save.center(), ink);
+    let dice = at.r(1017., 14., 36., 36.);
+    let (r, ink) = icon_button(ui, dice, "random");
+    if r.on_hover_text("Random: new diodes, drive and harmonics (Mix and Out stay)").clicked() {
         random(setter, p, view);
     }
-    die(ui, dice.center());
+    die(ui, dice.center(), ink);
+    spacekidlabs(ui, at.p(1076., HEAD / 2.), 0.4, DIM);
 
     let ctx = ui.ctx().clone();
     match &mut view.popup {
@@ -513,15 +619,15 @@ fn header(ui: &mut Ui, at: At, setter: &ParamSetter, p: &OddDiodeParams, view: &
         Popup::Menu => {
             let mut pick = None;
             let area = Area::new(Id::new("preset_menu")).order(Order::Foreground).fixed_pos(box_r.left_bottom() + vec2(0., 4.)).show(&ctx, |ui| {
-                Frame::NONE.fill(Color32::WHITE).stroke(Stroke::new(1.5, INK)).corner_radius(12).inner_margin(10.).show(ui, |ui| {
-                    ui.set_width(box_r.width() - 20.);
-                    ui.label(RichText::new("FACTORY").size(10.).color(MUTED));
+                Frame::NONE.fill(BG).stroke(Stroke::new(1.5, LIME)).inner_margin(12.).show(ui, |ui| {
+                    ui.set_width(box_r.width() - 24.);
+                    ui.label(RichText::new("FACTORY").size(10.).color(DIM));
                     for (i, n) in names.iter().enumerate() {
                         if i == FACTORY.len() {
                             ui.separator();
-                            ui.label(RichText::new("YOURS").size(10.).color(MUTED));
+                            ui.label(RichText::new("YOURS").size(10.).color(DIM));
                         }
-                        let r = ui.add(Label::new(RichText::new(n).size(14.).color(if Some(i) == idx { UP } else { INK })).sense(Sense::click()));
+                        let r = ui.add(Label::new(RichText::new(n.to_uppercase()).size(13.).color(if Some(i) == idx { LIME } else { CREAM })).sense(Sense::click()));
                         if r.hovered() {
                             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                         }
@@ -540,10 +646,10 @@ fn header(ui: &mut Ui, at: At, setter: &ParamSetter, p: &OddDiodeParams, view: &
         }
         Popup::Save(text) => {
             let mut done = None;
-            Area::new(Id::new("preset-save")).order(Order::Foreground).fixed_pos(at.p(850., 50.)).show(&ctx, |ui| {
-                Frame::NONE.fill(Color32::WHITE).stroke(Stroke::new(1.5, INK)).corner_radius(12).inner_margin(12.).show(ui, |ui| {
+            Area::new(Id::new("preset-save")).order(Order::Foreground).fixed_pos(at.p(700., 56.)).show(&ctx, |ui| {
+                Frame::NONE.fill(BG).stroke(Stroke::new(1.5, LIME)).inner_margin(12.).show(ui, |ui| {
                     ui.set_width(300.);
-                    ui.label(RichText::new("Save preset").size(15.));
+                    ui.label(RichText::new("SAVE PRESET").size(13.).color(LIME));
                     let edit = ui.add(TextEdit::singleline(text).hint_text("Name").desired_width(276.));
                     edit.request_focus();
                     ui.horizontal(|ui| {
@@ -662,14 +768,14 @@ fn resize_corner(ctx: &Context, state: &EguiState) {
         let painter = ui.painter();
         if let Some((w, h)) = wanted.filter(|_| response.dragged()) {
             let outline = Rect::from_min_size(screen.min, vec2(w as f32, h as f32) / zoom);
-            painter.rect_stroke(outline.shrink(1.), 4, Stroke::new(1.5, UP), StrokeKind::Inside);
+            painter.rect_stroke(outline.shrink(1.), 4, Stroke::new(1.5, LIME), StrokeKind::Inside);
             let label = format!("{w} × {h}  ·  {:.0}%", zoom_for(w) * 100.);
             let at = outline.max.min(screen.max) - vec2(28., 28.);
-            let text = painter.layout_no_wrap(label, FontId::monospace(12.), INK);
+            let text = painter.layout_no_wrap(label, FontId::monospace(12.), CREAM);
             let back = Rect::from_min_size(at - text.size(), text.size()).expand(6.);
-            painter.rect_filled(back, 4, Color32::WHITE);
-            painter.rect_stroke(back, 4, Stroke::new(1., UP), StrokeKind::Inside);
-            painter.galley(back.min + vec2(6., 6.), text, INK);
+            painter.rect_filled(back, 0, BG);
+            painter.rect_stroke(back, 0, Stroke::new(1., LIME), StrokeKind::Inside);
+            painter.galley(back.min + vec2(6., 6.), text, CREAM);
         }
         if response.drag_stopped() {
             if let Some(wanted) = wanted.filter(|&w| w != state.size()) {
@@ -679,7 +785,7 @@ fn resize_corner(ctx: &Context, state: &EguiState) {
         if response.hovered() || response.dragged() {
             ctx.set_cursor_icon(CursorIcon::ResizeNwSe);
         }
-        let color = if response.hovered() || response.dragged() { INK } else { MUTED };
+        let color = if response.hovered() || response.dragged() { LIME } else { INK_DIM };
         for i in 1..=3 {
             let d = i as f32 * 4.;
             painter.line_segment([corner.max - vec2(d + 3., 3.), corner.max - vec2(3., d + 3.)], Stroke::new(1.2, color));
