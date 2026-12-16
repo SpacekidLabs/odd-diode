@@ -1,0 +1,33 @@
+# ODD DIODE
+
+A SpaceKidLabs distortion for synths and drum machines. It is a diode clipper with its own diode on each side of the wave, plus odd harmonics.
+
+![ODD DIODE](docs/odd-diode-editor.png)
+
+- **Up** and **Down**: pick the diode for the top and the bottom of the wave: **Silicon** (firm, about 0.6 V), **Germanium** (early and soft, about 0.2 V) or **LED** (late and open, about 1.7 V). Different diodes on each side make it lopsided, and that's the point. Each side has its own **Cap**: bigger is darker.
+- **Drive** pushes into the diodes. **Bias** leans the wave toward one diode.
+- **Odd harmonics**: levels for the 3rd, 5th, 7th, 9th and 11th (Chebyshev), with their own **H Drive**.
+- **Blend** goes from all diode to all harmonics. Then **Tone**, **Mix** and **Out**.
+
+The window is the wave cut in two. The top half is the Up diode and shows the positive half of the live sound. The bottom half is the Down diode and shows the negative half. The dashed line is the input, and the dotted line shows where each side is clipping.
+
+The diode circuit (an RC low-pass into a diode pair, solved per sample) and the harmonics run 4× oversampled. Latency: 16 samples. Stereo.
+
+The sound was picked by ear in four rounds (NAPKIN "Distortion · ear test"), and the window in three rounds of mockups (NAPKIN "ODD DIODE · mockups", E5 Soft).
+
+## Build
+
+```
+cargo xtask bundle odd_diode --release
+```
+
+Tests: `cargo test --release`. To listen to every factory preset on a 24-bit mono WAV:
+`cargo run --release --example render -- in.wav out_dir`.
+
+Standalone window for screenshots: `cargo run --release --features demo --bin odd-diode-demo -- --backend dummy`.
+
+macOS installer: `scripts/make-pkg.sh`.
+
+## License
+
+GPL-3.0-or-later. Third-party material: [THIRD_PARTY.md](THIRD_PARTY.md).
