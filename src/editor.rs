@@ -1,12 +1,13 @@
-//! ODD DIODE's window, from NAPKIN "ODD DIODE · mockups" round 4, P3 Lavender sheet
-//! (sketch-1797409700), after the poster in the /dev idea inbox.
+//! ODD DIODE's window, from NAPKIN "ODD DIODE · mockups" (sketch-1797409700): the halves from
+//! round 4, P3 Lavender sheet; the top bar and the middle band from round 8, W3 All ink + black
+//! knobs.
 //!
-//! Charcoal header and zero band with lime rules; the two halves are lavender sheets with
-//! black engraving. The top half is the Up diode and shows only the positive half of the live
+//! One lavender sheet in black ink: black rules under the top bar and around the middle band. The top half is the Up diode and shows only the positive half of the live
 //! output; the bottom half is the Down diode and shows the negative half. Each wave is drawn as
 //! nested contour lines inside a chamfered grid frame, the input dashed, and a dotted line marks
 //! where each side is clipping now. The odd harmonics sit on the zero band with H Drive, Blend,
-//! Tone, Mix and Output. Header: title, lime rule, LOW | HIGH quality, ‹ preset →, Save, Random.
+//! Tone, Mix and Output as black knobs. Header: title, LOW / HIGH (underlined), ‹ preset → on an
+//! underline, Save, Random.
 //!
 //! Laid out at 1200 × 640 points and zoomed to the window.
 
@@ -40,6 +41,9 @@ const INK: Color32 = Color32::from_rgb(0x16, 0x17, 0x19);
 const INK_DIM: Color32 = Color32::from_rgb(0x3d, 0x2f, 0x55);
 /// Box lines on charcoal.
 const LINE: Color32 = Color32::from_rgb(0x2c, 0x2d, 0x31);
+/// Quiet ink on the top bar, and the knobs' unlit ring.
+const INK_SOFT: Color32 = Color32::from_rgb(0x5e, 0x4a, 0x85);
+const RING: Color32 = Color32::from_rgb(0x8f, 0x74, 0xc6);
 
 // ---------------------------------------------------------------- layout (points)
 const HEAD: f32 = 64.;
@@ -97,7 +101,7 @@ pub fn create(p: Arc<OddDiodeParams>, shared: Arc<Shared>) -> Option<Box<dyn Edi
             }
             CentralPanel::default().frame(Frame::NONE.fill(BG)).show(ctx, |ui| show(ui, setter, &p, &shared, view));
             resize_corner(ctx, &window);
-            update.show(ctx, BannerStyle { fill: BG, ink: CREAM, accent: LIME, line: DIM });
+            update.show(ctx, BannerStyle { fill: LAV, ink: INK, accent: INK, line: INK_SOFT });
         },
     )
 }
@@ -341,64 +345,77 @@ fn show(ui: &mut Ui, setter: &ParamSetter, p: &OddDiodeParams, shared: &Shared, 
     slider(ui, at, 491., "Bias", "bias", &p.bias, signed(p.bias.value(), "%"), setter, "Pushes the wave toward one diode: + into the Up diode, − into the Down diode");
     slider(ui, at, 521., "Cap", "downcap", &p.down_cap, format!("{:.0} nF", p.down_cap.value()), setter, "The capacitor on the bottom half: bigger is darker");
 
-    // ---- zero band: charcoal between two lime rules
-    painter.rect_filled(at.r(0., ZERO_TOP, LAYOUT_W, ZERO_BOT - ZERO_TOP), 0, BG);
-    painter.rect_filled(at.r(0., ZERO_TOP, LAYOUT_W, 2.), 0, LIME);
-    painter.rect_filled(at.r(0., ZERO_BOT - 2., LAYOUT_W, 2.), 0, LIME);
+    // ---- zero band: the same lavender between two black rules
+    painter.rect_filled(at.r(0., ZERO_TOP, LAYOUT_W, ZERO_BOT - ZERO_TOP), 0, LAV);
+    painter.rect_filled(at.r(0., ZERO_TOP, LAYOUT_W, 2.), 0, INK);
+    painter.rect_filled(at.r(0., ZERO_BOT - 2., LAYOUT_W, 2.), 0, INK);
     let mid = (ZERO_TOP + ZERO_BOT) / 2.;
-    spaced(ui, at.p(24., mid - 8.), Align2::LEFT_CENTER, "ODD", wide(12.), LIME, 1.8);
-    spaced(ui, at.p(24., mid + 8.), Align2::LEFT_CENTER, "HARMONICS", wide(12.), LIME, 1.8);
+    painter.text(at.p(24., mid - 9.), Align2::LEFT_CENTER, "ODD", wide(15.), INK);
+    painter.text(at.p(24., mid + 8.), Align2::LEFT_CENTER, "HARMONICS", wide(15.), INK);
     for (i, (h, name)) in p.harmonics().iter().zip(["3", "5", "7", "9", "11"]).enumerate() {
-        let x = 165. + i as f32 * 34.;
-        let bar = at.r(x, mid - 34., 20., 46.);
+        let x = 184. + i as f32 * 34.;
+        let bar = at.r(x, mid - 32., 20., 46.);
         let r = drag(ui, bar.expand2(vec2(6., 4.)), &format!("h{name}"), h, setter, true, &format!("The {name}th harmonic: drag up or down"));
         let v = h.unmodulated_normalized_value();
         let hot = r.hovered() || r.dragged();
         let painter = ui.painter();
-        painter.rect_stroke(bar, 0, Stroke::new(1., if hot { DIM } else { LINE }), StrokeKind::Inside);
+        painter.rect_stroke(bar, 0, Stroke::new(if hot { 2. } else { 1.5 }, INK), StrokeKind::Inside);
         let top = bar.bottom() - bar.height() * v;
         let mut y = bar.bottom() - 2.;
         while y > top + 1. {
-            painter.line_segment([pos2(bar.left(), y), pos2(bar.right(), y)], Stroke::new(2., LAV));
+            painter.line_segment([pos2(bar.left(), y), pos2(bar.right(), y)], Stroke::new(2., INK));
             y -= 4.;
         }
-        if v > 0.005 {
-            painter.rect_filled(Rect::from_min_size(pos2(bar.left(), top), vec2(bar.width(), 2.5)), 0, LIME);
-        }
         let label = if hot { format!("{:.0}", h.value()) } else { name.to_string() };
-        painter.text(at.p(x + 10., mid + 25.), Align2::CENTER_CENTER, label, bold(11.), if hot { LIME } else { DIM });
+        painter.text(at.p(x + 10., mid + 26.), Align2::CENTER_CENTER, label, bold(11.), INK);
     }
-    number(ui, at, 351., Align2::LEFT_CENTER, mid, "H DRIVE", "hdrive", &p.h_drive, signed(p.h_drive.value(), " dB"), setter, "Drive into the harmonics");
+    knob(ui, at, 362., mid, "H DRIVE", "hdrive", &p.h_drive, signed(p.h_drive.value(), " dB"), setter, "Drive into the harmonics");
     let tone = p.tone.value();
     let tone_s = if tone >= 1000. { format!("{:.1} kHz", tone / 1000.) } else { format!("{tone:.0} Hz") };
     let out_db = nih_plug::util::gain_to_db(p.output.value());
     let outs: [(f32, &str, &str, &FloatParam, String, &str); 4] = [
-        (835., "BLEND", "blend", &p.blend, format!("{:.0}% ODD", p.blend.value()), "0% all diode, 100% all odd harmonics"),
-        (955., "TONE", "tone", &p.tone, tone_s, "Low-pass after the distortion"),
-        (1055., "MIX", "mix", &p.mix, format!("{:.0}%", p.mix.value()), "Clean against distorted"),
-        (1176., "OUT", "out", &p.output, format!("{}{:.1} dB", if out_db < -0.05 { "−" } else if out_db > 0.05 { "+" } else { "" }, out_db.abs()), "Output level"),
+        (672., "BLEND", "blend", &p.blend, format!("{:.0}%", p.blend.value()), "0% all diode, 100% all odd harmonics"),
+        (794., "TONE", "tone", &p.tone, tone_s, "Low-pass after the distortion"),
+        (934., "MIX", "mix", &p.mix, format!("{:.0}%", p.mix.value()), "Clean against distorted"),
+        (1058., "OUT", "out", &p.output, format!("{}{:.1} dB", if out_db < -0.05 { "−" } else if out_db > 0.05 { "+" } else { "" }, out_db.abs()), "Output level"),
     ];
     for (x, label, id, param, value, hint) in outs {
-        number(ui, at, x, Align2::RIGHT_CENTER, mid, label, id, param, value, setter, hint);
+        knob(ui, at, x, mid, label, id, param, value, setter, hint);
     }
 
     // ---- header (last, so its menu sits on top)
-    painter.rect_filled(at.r(0., 0., LAYOUT_W, HEAD), 0, BG);
+    painter.rect_filled(at.r(0., 0., LAYOUT_W, HEAD), 0, LAV);
+    painter.rect_filled(at.r(0., HEAD - 2., LAYOUT_W, 2.), 0, INK);
     header(ui, at, setter, p, view);
 }
 
-/// A label over a big wide number on the zero band; drag up or down.
+/// A black knob on the middle band: a 270° ring (lit part in ink) with a pointer, then the label
+/// and value beside it. Drag up or down anywhere on it.
 #[allow(clippy::too_many_arguments)]
-fn number(ui: &mut Ui, at: At, x: f32, align: Align2, mid: f32, label: &str, id: &str, p: &FloatParam, value: String, setter: &ParamSetter, hint: &str) {
-    let painter = ui.painter();
-    let shown = painter.layout_no_wrap(value.clone(), wide(19.), CREAM);
-    let w = shown.size().x.max(70.);
-    let left = if align == Align2::LEFT_CENTER { x } else { x - w };
-    let rect = at.r(left - 6., mid - 30., w + 12., 56.);
+fn knob(ui: &mut Ui, at: At, x: f32, mid: f32, label: &str, id: &str, p: &FloatParam, value: String, setter: &ParamSetter, hint: &str) {
+    let rect = at.r(x - 4., mid - 28., 120., 56.);
     let r = drag(ui, rect, id, p, setter, true, &format!("{hint} (drag up or down)"));
     let hot = r.hovered() || r.dragged();
-    spaced(ui, at.p(x, mid - 13.), align, label, bold(10.), if hot { LIME } else { DIM }, 1.6);
-    ui.painter().text(at.p(x, mid + 9.), align, value, wide(19.), if hot { LIME } else { CREAM });
+    let v = p.unmodulated_normalized_value();
+    let c = at.p(x + 23., mid);
+    let rad = 19.;
+    let a0 = -225f32.to_radians();
+    let arc = |from: f32, to: f32| -> Vec<Pos2> {
+        let n = ((to - from).abs() / 0.06).ceil().max(2.) as usize;
+        (0..=n).map(|i| {
+            let a = from + (to - from) * i as f32 / n as f32;
+            c + vec2(a.cos(), a.sin()) * rad
+        }).collect()
+    };
+    let painter = ui.painter();
+    painter.add(Shape::line(arc(a0, a0 + 1.5 * std::f32::consts::PI), Stroke::new(3., RING)));
+    let a1 = a0 + v * 1.5 * std::f32::consts::PI;
+    if v > 0.002 {
+        painter.add(Shape::line(arc(a0, a1), Stroke::new(3., INK)));
+    }
+    painter.line_segment([c, c + vec2(a1.cos(), a1.sin()) * rad], Stroke::new(if hot { 3. } else { 2.5 }, INK));
+    spaced(ui, at.p(x + 56., mid - 9.), Align2::LEFT_CENTER, label, bold(9.5), INK_DIM, 1.8);
+    ui.painter().text(at.p(x + 56., mid + 9.), Align2::LEFT_CENTER, value, bold(15.), INK);
 }
 
 /// The live wave as engraving: its positive half on the Up sheet, its negative half on the Down
@@ -494,17 +511,17 @@ fn wave(ui: &Ui, at: At, shared: &Shared, view: &mut View, p: &OddDiodeParams) {
 
 // ---------------------------------------------------------------- header
 
-/// A chamfered square icon button, cream outline; lime when hovered.
+/// A chamfered square icon button, ink outline; filled ink when hovered.
 fn icon_button(ui: &Ui, rect: Rect, id: &str) -> (Response, Color32) {
     let r = ui.interact(rect, Id::new(id), Sense::click());
     let hot = r.hovered() || r.is_pointer_button_down_on();
     if hot {
-        cham_fill(ui, rect, 8., LIME);
+        cham_fill(ui, rect, 8., INK);
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     } else {
-        cham_stroke(ui, rect, 8., Stroke::new(1.5, CREAM));
+        cham_stroke(ui, rect, 8., Stroke::new(1.5, INK));
     }
-    (r, if hot { INK } else { CREAM })
+    (r, if hot { LAV } else { INK })
 }
 
 fn floppy(ui: &Ui, c: Pos2, ink: Color32) {
@@ -520,26 +537,22 @@ fn die(ui: &Ui, c: Pos2, ink: Color32) {
     }
 }
 
-/// Oversampling: LOW (4x) | HIGH (8x), a chamfered two-part switch left of the presets.
+/// Oversampling: LOW (4x) / HIGH (8x) as two words; the one in use is underlined.
 fn quality(ui: &mut Ui, at: At, setter: &ParamSetter, p: &OddDiodeParams) {
-    let whole = at.r(572., 14., 114., 36.);
-    cham_stroke(ui, whole, 9., Stroke::new(1.5, CREAM));
     let now = p.quality.value();
-    for (i, (q, name, hint)) in [
+    let mut x = 591.;
+    for (q, name, hint) in [
         (QualityParam::Low, "LOW", "Low quality: 4x oversampling, light on CPU"),
         (QualityParam::High, "HIGH", "High quality: 8x oversampling, less aliasing on high notes, about twice the CPU"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let r = Rect::from_min_size(whole.min + vec2(i as f32 * whole.width() / 2., 0.), vec2(whole.width() / 2., whole.height()));
-        let resp = ui.interact(r, Id::new(("quality", i)), Sense::click());
+    ] {
         let on = now == q;
+        let rect = spaced(ui, at.p(x, HEAD / 2. - 3.), Align2::LEFT_CENTER, name, bold(12.), if on { INK } else { INK_SOFT }, 1.4);
+        let resp = ui.interact(rect.expand2(vec2(6., 10.)), Id::new(("quality", name)), Sense::click());
         if on {
-            cham_fill(ui, r.shrink(4.), 6., LIME);
+            ui.painter().rect_filled(Rect::from_min_size(pos2(rect.left(), rect.bottom() + 3.), vec2(rect.width(), 3.)), 0, INK);
+        } else if resp.hovered() {
+            ui.painter().rect_filled(Rect::from_min_size(pos2(rect.left(), rect.bottom() + 4.), vec2(rect.width(), 1.5)), 0, INK_SOFT);
         }
-        let ink = if on { INK } else if resp.hovered() { LIME } else { DIM };
-        spaced(ui, r.center(), Align2::CENTER_CENTER, name, bold(12.), ink, 1.);
         if resp.hovered() {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }
@@ -548,12 +561,12 @@ fn quality(ui: &mut Ui, at: At, setter: &ParamSetter, p: &OddDiodeParams) {
             setter.set_parameter(&p.quality, q);
             setter.end_set_parameter(&p.quality);
         }
+        x = rect.right() + 12.;
     }
 }
 
 fn header(ui: &mut Ui, at: At, setter: &ParamSetter, p: &OddDiodeParams, view: &mut View) {
-    let title = ui.painter().text(at.p(24., HEAD / 2.), Align2::LEFT_CENTER, "ODD DIODE.", wide(30.), CREAM);
-    ui.painter().rect_filled(Rect::from_min_max(pos2(title.right() + 18., at.p(0., HEAD / 2. - 2.5).y), at.p(554., HEAD / 2. + 2.5)), 0, LIME);
+    ui.painter().text(at.p(24., HEAD / 2.), Align2::LEFT_CENTER, "ODD DIODE.", wide(30.), INK);
 
     let name = p.preset.read().map(|n| n.clone()).unwrap_or_default();
     let clean = name.trim_end_matches('*').to_string();
@@ -562,15 +575,15 @@ fn header(ui: &mut Ui, at: At, setter: &ParamSetter, p: &OddDiodeParams, view: &
 
     quality(ui, at, setter, p);
 
-    // ‹ PRESET → : a lime chamfered block.
-    let box_r = at.r(700., 14., 250., 36.);
-    cham_fill(ui, box_r, 10., LIME);
+    // ‹ PRESET → on a thick underline.
+    let box_r = at.r(695., 12., 260., 34.);
+    ui.painter().rect_filled(Rect::from_min_size(box_r.left_bottom(), vec2(box_r.width(), 3.)), 0, INK);
     let prev = ui.interact(Rect::from_min_size(box_r.min, vec2(34., box_r.height())), Id::new("prev"), Sense::click());
     let next = ui.interact(Rect::from_min_size(box_r.right_top() - vec2(34., 0.), vec2(34., box_r.height())), Id::new("next"), Sense::click());
     let mid = ui.interact(box_r.shrink2(vec2(34., 0.)), Id::new("preset"), Sense::click());
     for (i, r) in [&prev, &next].into_iter().enumerate() {
         if r.hovered() {
-            ui.painter().rect_filled(r.rect.shrink2(vec2(4., 6.)), 0, mix(LIME, INK, 0.15));
+            ui.painter().rect_filled(r.rect.shrink2(vec2(4., 6.)), 0, mix(LAV, INK, 0.15));
         }
         // ‹ back, → next (drawn: the arrow is not in the font's latin subset).
         let c = r.rect.center();
@@ -582,7 +595,7 @@ fn header(ui: &mut Ui, at: At, setter: &ParamSetter, p: &OddDiodeParams, view: &
             ui.painter().add(Shape::line(vec![c + vec2(1., -5.), c + vec2(6., 0.), c + vec2(1., 5.)], s));
         }
     }
-    spaced(ui, box_r.center(), Align2::CENTER_CENTER, &shown, bold(14.), if mid.hovered() { INK_DIM } else { INK }, 0.6);
+    ui.painter().text(box_r.center(), Align2::CENTER_CENTER, &shown, wide(16.), if mid.hovered() { INK_SOFT } else { INK });
     if mid.hovered() || prev.hovered() || next.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
@@ -599,19 +612,19 @@ fn header(ui: &mut Ui, at: At, setter: &ParamSetter, p: &OddDiodeParams, view: &
         view.library.refresh();
         view.popup = if matches!(view.popup, Popup::Menu) { Popup::None } else { Popup::Menu };
     }
-    let save = at.r(967., 14., 36., 36.);
+    let save = at.r(971., 12., 36., 36.);
     let (r, ink) = icon_button(ui, save, "save");
     if r.on_hover_text("Save preset").clicked() {
         view.popup = Popup::Save(if FACTORY.iter().any(|q| q.name == clean) { String::new() } else { clean.clone() });
     }
     floppy(ui, save.center(), ink);
-    let dice = at.r(1017., 14., 36., 36.);
+    let dice = at.r(1023., 12., 36., 36.);
     let (r, ink) = icon_button(ui, dice, "random");
     if r.on_hover_text("Random: new diodes, drive and harmonics (Mix and Out stay)").clicked() {
         random(setter, p, view);
     }
     die(ui, dice.center(), ink);
-    spacekidlabs(ui, at.p(1076., HEAD / 2.), 0.4, DIM);
+    spacekidlabs(ui, at.p(1078., HEAD / 2.), 0.4, INK);
 
     let ctx = ui.ctx().clone();
     match &mut view.popup {
