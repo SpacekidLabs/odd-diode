@@ -3,9 +3,6 @@
 //! * `Clipper`: an RC low-pass into a pair of diodes to ground, solved per sample (backward
 //!   Euler + Newton). Each side of the wave has its own diode: silicon, germanium or LED, so
 //!   the top and the bottom clip at different places and with different knees.
-//!   Stuck (from NAPKIN "ODD DIODE · broken mode", 09 STUCK): a cracked junction latches. Once
-//!   the current passes 0.4 mA, the output holds that voltage for the latch time while the
-//!   circuit runs on underneath: a stuttering square.
 //! * `harmonics`: odd Chebyshev harmonics (3rd to 11th) added to a gently squashed copy.
 //!
 //! Both run oversampled, 4x (Low) or 8x (High): see `Oversampler`.
@@ -47,45 +44,23 @@ pub struct Side {
     pub cap: f32,
 }
 
-/// Diode current above which a stuck junction latches.
-const LATCH_AMPS: f32 = 4e-4;
-
-#[derive(Default)]
 pub struct Clipper {
     v: f32,
-    /// Stuck: high-rate samples left to hold, and the voltage held.
-    hold: u32,
-    held: f32,
+}
+
+impl Default for Clipper {
+    fn default() -> Self {
+        Self { v: 0. }
+    }
 }
 
 impl Clipper {
     pub fn reset(&mut self) {
         self.v = 0.;
-        self.hold = 0;
-        self.held = 0.;
     }
 
-    /// `vin` in volts, `dt` the (oversampled) sample time, `latch` the Stuck hold in seconds
-    /// (0 = a healthy diode). Returns the voltage across the diodes.
-    pub fn process(&mut self, vin: f32, up: &Side, down: &Side, dt: f32, latch: f32) -> f32 {
-        let v = self.solve(vin, up, down, dt);
-        if self.hold > 0 {
-            self.hold -= 1;
-            return self.held;
-        }
-        if latch > 0. {
-            let (is_p, n_p) = up.kind.model();
-            let (is_n, n_n) = down.kind.model();
-            let i = is_p * ((v / (n_p * VT)).min(80.).exp() - 1.) - is_n * ((-v / (n_n * VT)).min(80.).exp() - 1.);
-            if i.abs() > LATCH_AMPS {
-                self.hold = (latch / dt) as u32;
-                self.held = v;
-            }
-        }
-        v
-    }
-
-    fn solve(&mut self, vin: f32, up: &Side, down: &Side, dt: f32) -> f32 {
+    /// `vin` in volts, `dt` the (oversampled) sample time. Returns the voltage across the diodes.
+    pub fn process(&mut self, vin: f32, up: &Side, down: &Side, dt: f32) -> f32 {
         let (is_p, n_p) = up.kind.model();
         let (is_n, n_n) = down.kind.model();
         let vp = self.v;
@@ -283,7 +258,7 @@ mod tests {
         let dt = 1. / 192_000.;
         let (mut hi, mut lo) = (0f32, 0f32);
         for t in 0..19_200 {
-            let v = c.process(8. * (std::f32::consts::TAU * 100. * t as f32 * dt).sin(), &up, &down, dt, 0.);
+            let v = c.process(8. * (std::f32::consts::TAU * 100. * t as f32 * dt).sin(), &up, &down, dt);
             hi = hi.max(v);
             lo = lo.min(v);
         }
@@ -329,28 +304,5 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn a_stuck_junction_holds_then_lets_go() {
-        let up = Side { kind: Kind::Germanium, cap: 22e-9 };
-        let down = Side { kind: Kind::Led, cap: 22e-9 };
-        let dt = 1. / 192_000.;
-        let (mut ok, mut stuck) = (Clipper::default(), Clipper::default());
-        let (mut flat_ok, mut flat_stuck, mut last) = (0, 0, (0f32, 0f32));
-        for t in 0..19_200 {
-            let x = 8. * (std::f32::consts::TAU * 100. * t as f32 * dt).sin();
-            let a = ok.process(x, &up, &down, dt, 0.);
-            let b = stuck.process(x, &up, &down, dt, 0.003);
-            flat_ok += (a == last.0) as u32;
-            flat_stuck += (b == last.1) as u32;
-            last = (a, b);
-        }
-        assert!(flat_stuck > flat_ok + 5_000, "held {flat_stuck} vs {flat_ok}");
-        // Silence after: the hold runs out and it settles to nothing.
-        for _ in 0..9_600 {
-            last.1 = stuck.process(0., &up, &down, dt, 0.003);
-        }
-        assert!(last.1.abs() < 1e-4, "{}", last.1);
     }
 }

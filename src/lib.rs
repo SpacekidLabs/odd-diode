@@ -123,9 +123,6 @@ pub struct OddDiodeParams {
     pub mix: FloatParam,
     #[id = "output"]
     pub output: FloatParam,
-    /// Broken mode: a cracked diode that latches (NAPKIN "ODD DIODE · broken mode", 09 STUCK).
-    #[id = "stuck"]
-    pub stuck: FloatParam,
     /// Oversampling. Not part of presets: it is about the computer, not the sound.
     #[id = "quality"]
     pub quality: EnumParam<QualityParam>,
@@ -178,10 +175,6 @@ impl Default for OddDiodeParams {
             .with_unit(" dB")
             .with_value_to_string(formatters::v2s_f32_gain_to_db(1))
             .with_string_to_value(formatters::s2v_f32_gain_to_db()),
-            stuck: FloatParam::new("Stuck", 0., FloatRange::Linear { min: 0., max: 100. })
-                .with_smoother(SmoothingStyle::Linear(20.))
-                .with_step_size(1.)
-                .with_unit(" %"),
             quality: EnumParam::new("Quality", QualityParam::Low),
             preset: Arc::new(RwLock::new("Broken Radio".into())),
             editor_state: EguiState::from_size(editor::WIDTH as u32, editor::HEIGHT as u32),
@@ -191,8 +184,7 @@ impl Default for OddDiodeParams {
 
 /// The controls the engine runs, from plain values (also used by presets and tests).
 #[allow(clippy::too_many_arguments)]
-/// `stuck` is in % (100 % = the diode latches for 6 ms).
-pub fn controls(up: DiodeParam, down: DiodeParam, drive_db: f32, up_cap_nf: f32, down_cap_nf: f32, bias: f32, levels: [f32; 5], h_drive_db: f32, blend: f32, tone: f32, mix: f32, output: f32, stuck: f32) -> Controls {
+pub fn controls(up: DiodeParam, down: DiodeParam, drive_db: f32, up_cap_nf: f32, down_cap_nf: f32, bias: f32, levels: [f32; 5], h_drive_db: f32, blend: f32, tone: f32, mix: f32, output: f32) -> Controls {
     Controls {
         up: Side { kind: up.kind(), cap: up_cap_nf * 1e-9 },
         down: Side { kind: down.kind(), cap: down_cap_nf * 1e-9 },
@@ -204,12 +196,8 @@ pub fn controls(up: DiodeParam, down: DiodeParam, drive_db: f32, up_cap_nf: f32,
         tone,
         mix: mix / 100.,
         output,
-        stuck: stuck / 100. * STUCK_MAX,
     }
 }
-
-/// The longest Stuck latch, seconds.
-pub const STUCK_MAX: f32 = 0.006;
 
 /// Samples kept for the window's wave.
 pub const SCOPE: usize = 4096;
@@ -320,7 +308,6 @@ impl Plugin for OddDiode {
                 p.tone.smoothed.next(),
                 p.mix.smoothed.next(),
                 p.output.smoothed.next(),
-                p.stuck.smoothed.next(),
             );
             if k % 32 == 0 {
                 self.engine.prepare(&c);

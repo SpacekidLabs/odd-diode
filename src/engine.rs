@@ -25,8 +25,6 @@ pub struct Controls {
     pub mix: f32,
     /// Gain.
     pub output: f32,
-    /// Stuck: how long a cracked diode latches, seconds (0 = healthy).
-    pub stuck: f32,
 }
 
 struct Channel {
@@ -107,7 +105,7 @@ impl Engine {
             let mut out = [0.; MAX_OS];
             for (o, &s) in out.iter_mut().zip(hi.iter()).take(os) {
                 // Volts: full scale in at 0 dB drive is ±0.5 V, below every knee but germanium's.
-                let d = ch.clip.process(s * c.drive * 0.5 + c.bias, &c.up, &c.down, dt, c.stuck) * self.norm;
+                let d = ch.clip.process(s * c.drive * 0.5 + c.bias, &c.up, &c.down, dt) * self.norm;
                 let h = 0.5 * harmonics(s * c.h_drive, &c.levels);
                 *o = d * (1. - c.blend) + h * c.blend;
             }
@@ -143,7 +141,6 @@ mod tests {
             tone: 8_200.,
             mix: 1.,
             output: 1.,
-            stuck: 0.,
         }
     }
 
@@ -152,7 +149,6 @@ mod tests {
         let mut e = Engine::new(48_000.);
         let mut c = controls();
         c.bias = 0.3;
-        c.stuck = 0.006;
         e.prepare(&c);
         let mut last = 1f32;
         for _ in 0..48_000 {
