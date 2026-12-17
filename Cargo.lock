@@ -1897,7 +1897,7 @@ dependencies = [
 
 [[package]]
 name = "odd_diode"
-version = "0.0.4"
+version = "0.1.0"
 dependencies = [
  "clap-wrapper",
  "nih_plug",
