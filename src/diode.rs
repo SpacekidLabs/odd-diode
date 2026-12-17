@@ -87,6 +87,47 @@ impl Clipper {
         self.v = v;
         v
     }
+
+    /// `process` for two channels side by side, each with exactly its own steps (a channel that
+    /// has settled stops while the other goes on). The same sound as two `process` calls, faster.
+    #[inline]
+    pub fn process2(cl: [&mut Clipper; 2], vin: [f32; 2], up: &Side, down: &Side, dt: f32) -> [f32; 2] {
+        let (is_p, n_p) = up.kind.model();
+        let (is_n, n_n) = down.kind.model();
+        let vp = [cl[0].v, cl[1].v];
+        let c = [if vp[0] >= 0. { up.cap } else { down.cap }, if vp[1] >= 0. { up.cap } else { down.cap }];
+        let rc = [R * c[0], R * c[1]];
+        let mut v = vp;
+        let mut go = [true; 2];
+        for _ in 0..8 {
+            for k in 0..2 {
+                if go[k] {
+                    let ep = (v[k] / (n_p * VT)).min(80.).exp();
+                    let en = (-v[k] / (n_n * VT)).min(80.).exp();
+                    let i = is_p * (ep - 1.) - is_n * (en - 1.);
+                    let di = is_p * ep / (n_p * VT) + is_n * en / (n_n * VT);
+                    let f = (v[k] - vp[k]) - dt * ((vin[k] - v[k]) / rc[k] - i / c[k]);
+                    let df = 1. + dt * (1. / rc[k] + di / c[k]);
+                    let step = f / df;
+                    v[k] -= step;
+                    if step.abs() < 1e-7 {
+                        go[k] = false;
+                    }
+                }
+            }
+            if !go[0] && !go[1] {
+                break;
+            }
+        }
+        let [a, b] = cl;
+        for (k, cl) in [a, b].into_iter().enumerate() {
+            if !v[k].is_finite() {
+                v[k] = 0.;
+            }
+            cl.v = v[k];
+        }
+        v
+    }
 }
 
 /// Chebyshev polynomial T_k(u), u in -1..1.
@@ -121,6 +162,8 @@ pub fn harmonics(x: f32, levels: &[f32; 5]) -> f32 {
 pub const MAX_OS: usize = 8;
 const MAX_TAPS: usize = 16 * MAX_OS + 1;
 pub const LATENCY: usize = 16;
+/// History slots `up` reads (taps / OS + 1 = 17 in every quality).
+const MAX_HIST: usize = 17;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Quality {
@@ -141,6 +184,9 @@ pub struct Oversampler {
     os: usize,
     taps: usize,
     h: [f32; MAX_TAPS],
+    /// `h` laid out per history slot, one lane per high-rate phase (0 where a phase has no tap),
+    /// so `up` sums every phase at once, in the same order as one phase at a time.
+    poly: [[f32; MAX_OS]; MAX_HIST],
     /// Base-rate input history, newest first, doubled so a slice never wraps.
     hist: [f32; 2 * (MAX_TAPS / 2 + 2)],
     hist_len: usize,
@@ -178,7 +224,18 @@ impl Oversampler {
             *v = (*v as f64 / sum) as f32;
         }
         let hist_len = taps / os + 1;
-        Self { os, taps, h, hist: [0.; 2 * (MAX_TAPS / 2 + 2)], hist_len, hist_pos: 0, down: [0.; 2 * MAX_TAPS], down_pos: 0 }
+        let mut poly = [[0f32; MAX_OS]; MAX_HIST];
+        for j in 0..os {
+            // The newest sample sits at high-rate phase OS - 1 (so down() lines up whole).
+            let (first, skip) = if j == os - 1 { (0, 0) } else { (j + 1, 1) };
+            let (mut t, mut q) = (first, skip);
+            while t < taps {
+                poly[q][j] = h[t];
+                t += os;
+                q += 1;
+            }
+        }
+        Self { os, taps, h, poly, hist: [0.; 2 * (MAX_TAPS / 2 + 2)], hist_len, hist_pos: 0, down: [0.; 2 * MAX_TAPS], down_pos: 0 }
     }
 
     pub fn factor(&self) -> usize {
@@ -196,37 +253,51 @@ impl Oversampler {
     /// rate, but polyphase: only the taps that land on real samples are summed.
     pub fn up(&mut self, x: f32) -> [f32; MAX_OS] {
         let (os, len) = (self.os, self.hist_len);
-        self.hist_pos = (self.hist_pos + len - 1) % len;
+        debug_assert_eq!(len, MAX_HIST);
+        self.hist_pos = if self.hist_pos == 0 { len - 1 } else { self.hist_pos - 1 };
         self.hist[self.hist_pos] = x * os as f32;
         self.hist[self.hist_pos + len] = x * os as f32;
-        let xs = &self.hist[self.hist_pos..self.hist_pos + len]; // xs[q] = x[n - q] * OS
-        let mut out = [0.; MAX_OS];
-        for (j, o) in out.iter_mut().enumerate().take(os) {
-            // The newest sample sits at high-rate phase OS - 1 (so down() lines up whole).
-            let (first, skip) = if j == os - 1 { (0, 0) } else { (j + 1, 1) };
-            let mut acc = 0.;
-            let mut t = first;
-            let mut q = skip;
-            while t < self.taps {
-                acc += self.h[t] * xs[q];
-                t += os;
-                q += 1;
+        let xs = &self.hist[self.hist_pos..self.hist_pos + MAX_HIST]; // xs[q] = x[n - q] * OS
+        // Each lane is one phase's sum, term by term in the old order (a phase's missing first
+        // tap adds 0 * x to 0, which leaves it 0).
+        let mut out = [0f32; MAX_OS];
+        for (row, &v) in self.poly.iter().zip(xs) {
+            for j in 0..MAX_OS {
+                out[j] += row[j] * v;
             }
-            *o = acc;
         }
         out
     }
 
     /// `factor()` high-rate samples in, one base-rate sample out.
     pub fn down(&mut self, x: &[f32; MAX_OS]) -> f32 {
+        self.push_down(x);
+        let d = &self.down[self.down_pos..self.down_pos + self.taps];
+        self.h[..self.taps].iter().zip(d).fold(-0.0, |a, (h, v)| a + h * v)
+    }
+
+    fn push_down(&mut self, x: &[f32; MAX_OS]) {
         let taps = self.taps;
         for &v in &x[..self.os] {
-            self.down_pos = (self.down_pos + taps - 1) % taps;
+            self.down_pos = if self.down_pos == 0 { taps - 1 } else { self.down_pos - 1 };
             self.down[self.down_pos] = v;
             self.down[self.down_pos + taps] = v;
         }
-        let d = &self.down[self.down_pos..self.down_pos + taps];
-        self.h[..taps].iter().zip(d).map(|(a, b)| a * b).sum()
+    }
+
+    /// `down` for two channels at once (the same sums, side by side).
+    pub fn down2(a: &mut Self, b: &mut Self, xa: &[f32; MAX_OS], xb: &[f32; MAX_OS]) -> [f32; 2] {
+        a.push_down(xa);
+        b.push_down(xb);
+        let taps = a.taps;
+        let (da, db) = (&a.down[a.down_pos..a.down_pos + taps], &b.down[b.down_pos..b.down_pos + taps]);
+        let (ha, hb) = (&a.h[..taps], &b.h[..taps]);
+        let mut acc = [-0.0f32; 2];
+        for t in 0..taps {
+            acc[0] += ha[t] * da[t];
+            acc[1] += hb[t] * db[t];
+        }
+        acc
     }
 }
 

@@ -98,18 +98,42 @@ impl Engine {
     pub fn process(&mut self, x: [f32; 2], n: usize, c: &Controls) -> [f32; 2] {
         let os = self.ch[0].os.factor();
         let dt = 1. / (self.sr * os as f32);
-        let mut y = [0.; 2];
-        for i in 0..n.min(2) {
-            let ch = &mut self.ch[i];
-            let hi = ch.os.up(x[i]);
-            let mut out = [0.; MAX_OS];
-            for (o, &s) in out.iter_mut().zip(hi.iter()).take(os) {
+        let chans = n.min(2);
+        let mut outs = [[0f32; MAX_OS]; 2];
+        if chans == 2 {
+            // Both channels' solvers side by side (each exactly as alone).
+            let [a, b] = &mut self.ch;
+            let hi = [a.os.up(x[0]), b.os.up(x[1])];
+            for j in 0..os {
+                let s = [hi[0][j], hi[1][j]];
                 // Volts: full scale in at 0 dB drive is ±0.5 V, below every knee but germanium's.
+                let d = Clipper::process2([&mut a.clip, &mut b.clip], [s[0] * c.drive * 0.5 + c.bias, s[1] * c.drive * 0.5 + c.bias], &c.up, &c.down, dt);
+                for k in 0..2 {
+                    let d = d[k] * self.norm;
+                    let h = 0.5 * harmonics(s[k] * c.h_drive, &c.levels);
+                    outs[k][j] = d * (1. - c.blend) + h * c.blend;
+                }
+            }
+        } else {
+            let ch = &mut self.ch[0];
+            let hi = ch.os.up(x[0]);
+            for (o, &s) in outs[0].iter_mut().zip(hi.iter()).take(os) {
                 let d = ch.clip.process(s * c.drive * 0.5 + c.bias, &c.up, &c.down, dt) * self.norm;
                 let h = 0.5 * harmonics(s * c.h_drive, &c.levels);
                 *o = d * (1. - c.blend) + h * c.blend;
             }
-            let wet = ch.os.down(&out);
+        }
+        // Both channels' down filters side by side (the same sums).
+        let wets = if chans == 2 {
+            let [a, b] = &mut self.ch;
+            Oversampler::down2(&mut a.os, &mut b.os, &outs[0], &outs[1])
+        } else {
+            [self.ch[0].os.down(&outs[0]), 0.]
+        };
+        let mut y = [0.; 2];
+        for i in 0..chans {
+            let ch = &mut self.ch[i];
+            let wet = wets[i];
             // DC block (bias and lopsided diodes both leave some).
             let b = wet - ch.dc_x + self.dc_r * ch.dc_y;
             ch.dc_x = wet;

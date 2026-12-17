@@ -404,6 +404,15 @@ where
                 self.egui_input.events.push(egui::Event::PointerMoved(pos));
             }
         }
+        // MULTI patch (also in ODD DIODE): while nothing comes in and no repaint is due yet, skip the whole pass
+        // (building the UI cost as much as drawing it). Input, a resize or a due repaint runs it.
+        let due = match self.repaint_after {
+            Some(t) => Instant::now() >= t,
+            None => false,
+        };
+        if !due && self.egui_input.events.is_empty() {
+            return;
+        }
         self.egui_input.screen_rect = Some(calculate_screen_rect(
             self.physical_size,
             self.points_per_pixel / zoom,
@@ -449,6 +458,7 @@ where
         }
 
         let now = Instant::now();
+        let delay = viewport_output.repaint_delay;
         let do_repaint_now = if let Some(t) = self.repaint_after {
             now >= t || viewport_output.repaint_delay.is_zero()
         } else {
@@ -466,7 +476,8 @@ where
                 &mut full_output,
             );
 
-            self.repaint_after = None;
+            // MULTI patch (also in ODD DIODE): the next pass when egui asked for one (none: wait for input).
+            self.repaint_after = now.checked_add(delay);
         } else if let Some(repaint_after) = now.checked_add(viewport_output.repaint_delay) {
             // Schedule to repaint after the requested time has elapsed.
             self.repaint_after = Some(repaint_after);

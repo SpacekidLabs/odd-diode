@@ -90,7 +90,7 @@ pub fn create(p: Arc<OddDiodeParams>, shared: Arc<Shared>) -> Option<Box<dyn Edi
         (view, UpdateCheck::new("odd-diode", "ODD DIODE", env!("CARGO_PKG_VERSION"))),
         |ctx, _| style(ctx),
         move |ctx, setter, (view, update)| {
-            ctx.request_repaint_after(Duration::from_millis(30));
+            ctx.request_repaint_after(Duration::from_millis(40));
             let zoom = zoom_for(window.size().0);
             if (ctx.zoom_factor() - zoom).abs() > f32::EPSILON {
                 ctx.set_zoom_factor(zoom);

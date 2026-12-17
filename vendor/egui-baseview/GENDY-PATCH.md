@@ -14,3 +14,7 @@ egui's zoom factor (`Context::set_zoom_factor`) is honoured: the screen rect, po
 DATAMOS adds one more change: drag and drop. baseview's `DragEntered` / `DragMoved` / `DragDropped` mouse events (which upstream ignored) become egui's `hovered_files` and `dropped_files`, and a drag carrying files is accepted as a copy, so a sample can be dropped on the editor.
 
 Windows keyboard focus: the window takes focus only while a text field is being edited and hands it back to the host window afterwards (`src/windows_focus.rs`), so the DAW keeps the spacebar and the computer keyboard. Upstream's `windows_keyboard_workaround` grabbed focus after every click.
+
+# Idle patch (MULTI 0.0.18, ODD DIODE too)
+
+`on_frame` skips the whole egui pass while no input is waiting and no repaint is due, and after a render the next pass is scheduled from egui's own repaint delay. Upstream built the UI on every frame tick (about 66 a second) even when it then drew nothing.

@@ -109,6 +109,8 @@ where
             Default::default(),
             state,
             move |egui_ctx, _queue, state| build(egui_ctx, &mut state.write()),
+            {
+            let opened = std::time::Instant::now();
             move |egui_ctx, queue, state| {
                 // Close the edits held open long enough; repaint soon while some still wait.
                 if holding.flush() {
@@ -147,8 +149,13 @@ where
                 // need a redraw. Later we can try to be a bit more sophisticated about this. Without
                 // this we would also have a blank GUI when it gets first opened because most DAWs open
                 // their GUI while the window is still unmapped.
-                egui_ctx.request_repaint();
+                // MULTI patch (also in ODD DIODE): only for the first second (so a window opened while unmapped is
+                // never blank); after that the editor asks for the frames it needs itself.
+                if opened.elapsed() < std::time::Duration::from_secs(1) {
+                    egui_ctx.request_repaint();
+                }
                 (update)(egui_ctx, &setter, &mut state.write());
+            }
             },
         );
 
