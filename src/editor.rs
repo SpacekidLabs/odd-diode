@@ -47,6 +47,8 @@ const RING: Color32 = Color32::from_rgb(0x8f, 0x74, 0xc6);
 
 // ---------------------------------------------------------------- layout (points)
 const HEAD: f32 = 64.;
+/// Left edge of the BYPASS button in the top bar.
+const BYPASS_X: f32 = 470.;
 const ZERO_TOP: f32 = 302.;
 const ZERO_BOT: f32 = 386.;
 const BOTTOM: f32 = 640.;
@@ -383,6 +385,11 @@ fn show(ui: &mut Ui, setter: &ParamSetter, p: &OddDiodeParams, shared: &Shared, 
         knob(ui, at, x, mid, label, id, param, value, setter, hint);
     }
 
+    if p.bypass.value() {
+        // Bypassed: everything below the header steps back.
+        painter.rect_filled(at.r(0., HEAD, LAYOUT_W, BOTTOM - HEAD), 0, BG.gamma_multiply(0.55));
+    }
+
     // ---- header (last, so its menu sits on top)
     painter.rect_filled(at.r(0., 0., LAYOUT_W, HEAD), 0, LAV);
     painter.rect_filled(at.r(0., HEAD - 2., LAYOUT_W, 2.), 0, INK);
@@ -565,6 +572,31 @@ fn quality(ui: &mut Ui, at: At, setter: &ParamSetter, p: &OddDiodeParams) {
     }
 }
 
+/// BYPASS: the dry sound, in time (the effect keeps running behind it). Filled in ink while on.
+fn bypass(ui: &Ui, at: At, setter: &ParamSetter, p: &OddDiodeParams) {
+    let on = p.bypass.value();
+    let b = at.r(BYPASS_X, 12., 96., 36.);
+    let r = ui.interact(b, Id::new("bypass"), Sense::click());
+    let hot = r.hovered();
+    if hot {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    if on {
+        cham_fill(ui, b, 8., INK);
+    } else if hot {
+        cham_fill(ui, b, 8., mix(LAV, INK, 0.15));
+        cham_stroke(ui, b, 8., Stroke::new(1.5, INK));
+    } else {
+        cham_stroke(ui, b, 8., Stroke::new(1.5, INK));
+    }
+    spaced(ui, b.center(), Align2::CENTER_CENTER, "BYPASS", bold(12.), if on { LAV } else { INK }, 1.4);
+    if r.on_hover_text(if on { "Bypassed: click to hear ODD DIODE again" } else { "Bypass: hear the dry sound" }).clicked() {
+        setter.begin_set_parameter(&p.bypass);
+        setter.set_parameter(&p.bypass, !on);
+        setter.end_set_parameter(&p.bypass);
+    }
+}
+
 fn header(ui: &mut Ui, at: At, setter: &ParamSetter, p: &OddDiodeParams, view: &mut View) {
     ui.painter().text(at.p(24., HEAD / 2.), Align2::LEFT_CENTER, "ODD DIODE.", wide(30.), INK);
 
@@ -574,6 +606,7 @@ fn header(ui: &mut Ui, at: At, setter: &ParamSetter, p: &OddDiodeParams, view: &
     let shown = if clean.is_empty() { "(NO PRESET)".to_string() } else if dirty { format!("{} *", clean.to_uppercase()) } else { clean.to_uppercase() };
 
     quality(ui, at, setter, p);
+    bypass(ui, at, setter, p);
 
     // ‹ PRESET → on a thick underline.
     let box_r = at.r(695., 12., 260., 34.);

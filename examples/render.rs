@@ -2,7 +2,7 @@
 //!   cargo run --release --example render -- in.wav out_dir [high]
 use odd_diode::diode::Quality;
 use odd_diode::engine::Engine;
-use odd_diode::presets::{controls, FACTORY};
+use odd_diode::presets::{controls, trim, FACTORY};
 use std::time::Instant;
 
 fn read(path: &str) -> (Vec<f32>, u32) {
@@ -49,6 +49,7 @@ fn main() {
         let mut e = Engine::new(sr as f32);
         e.set_quality(quality);
         let c = controls(q);
+        e.set_trim(trim(q), 0);
         let t = Instant::now();
         let mut y = Vec::with_capacity(x.len());
         for (i, &s) in x.iter().enumerate() {

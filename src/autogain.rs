@@ -1,0 +1,281 @@
+//! Auto-gain, as in MULTI's DIODE strip: a fixed gain from the knobs (never from the signal), so
+//! turning Drive, the diodes, Bias, the caps, Blend or the harmonics drive keeps about the loudness
+//! of the default sound. It scales the fuzzed sound only (before Mix); the fuzz itself is untouched.
+//!
+//! The tables are measured on a drum + chord clip, as MULTI's are:
+//!   cargo test --release --lib autogain_table -- --ignored --nocapture
+//! It prints each table as it is now plus what is still off, ready to paste back.
+
+/// Drive steps the tables are measured at (dB).
+const DRIVE_STEP: f32 = 6.;
+/// Cap values measured (nF), on a log scale between.
+pub const CAPS: [f32; 5] = [1., 5., 22., 68., 150.];
+
+// How it works: Blend mixes two sounds, the diodes and the harmonics. Each side's level comes from
+// a table, the two are added as signals (with how alike they are, measured), and the gain is what
+// brings that sum back to the default sound's level.
+
+/// The default sound's level (dB RMS) on the clip, with no auto-gain.
+pub const REF: f32 = -16.95;
+/// Diode side alone (Blend 0), dB RMS, per up diode x down diode (silicon, germanium, LED) x Drive
+/// (0, 6 .. 36 dB), at the default caps and no bias.
+pub const DIODE: [[[f32; 7]; 3]; 3] = [
+    [[-25.05, -19.20, -14.32, -10.90, -8.78, -7.49, -6.63] /* SI·SI */, [-23.35, -18.09, -13.71, -10.60, -8.64, -7.39, -6.51] /* SI·GE */, [-30.86, -24.94, -19.50, -14.62, -10.82, -8.36, -7.07] /* SI·LED */],
+    [[-23.43, -18.17, -13.78, -10.64, -8.66, -7.41, -6.51] /* GE·SI */, [-19.83, -15.86, -12.82, -10.55, -8.82, -7.45, -6.32] /* GE·GE */, [-31.05, -25.70, -20.43, -15.15, -10.95, -8.32, -7.00] /* GE·LED */],
+    [[-30.86, -24.92, -19.44, -14.56, -10.76, -8.34, -7.05] /* LED·SI */, [-30.96, -25.58, -20.28, -15.04, -10.87, -8.29, -6.97] /* LED·GE */, [-34.30, -28.30, -22.30, -16.42, -11.83, -8.92, -7.38] /* LED·LED */],
+];
+/// Bias at -100, -50, +50, +100 %: dB added to the diode side, per up x down x Drive.
+pub const BIAS: [[[[f32; 4]; 7]; 3]; 3] = [
+    [[[-4.97, -0.64, -0.59, -4.84], [-7.54, -1.45, -1.48, -7.52], [-5.66, -1.36, -1.40, -5.79], [-2.96, -0.79, -0.83, -3.05], [-1.14, -0.30, -0.32, -1.16], [-0.32, -0.07, -0.09, -0.34], [-0.07, -0.02, -0.02, -0.08]], [[-13.00, -11.45, 1.12, -3.15], [-16.36, -9.04, 0.72, -5.17], [-11.06, -4.72, 0.46, -3.30], [-5.09, -2.06, 0.23, -1.42], [-1.89, -0.71, 0.09, -0.44], [-0.55, -0.19, 0.03, -0.09], [-0.14, -0.05, 0.01, -0.01]], [[1.52, 0.41, -0.59, -4.84], [0.50, 0.18, -1.55, -7.58], [0.72, 0.55, -1.93, -6.42], [0.94, 0.76, -1.62, -4.20], [0.70, 0.55, -0.94, -2.17], [0.30, 0.23, -0.36, -0.84], [0.08, 0.06, -0.11, -0.26]]],
+    [[[-3.21, 1.15, -11.31, -12.79], [-5.11, 0.80, -9.24, -16.21], [-3.19, 0.54, -4.80, -11.45], [-1.35, 0.27, -2.11, -5.23], [-0.40, 0.12, -0.72, -1.88], [-0.07, 0.04, -0.20, -0.57], [-0.01, 0.01, -0.05, -0.14]], [[-10.96, -9.32, -9.27, -10.83], [-12.99, -6.31, -6.38, -12.93], [-8.10, -2.92, -3.00, -8.12], [-3.47, -1.02, -1.04, -3.58], [-1.13, -0.28, -0.30, -1.15], [-0.29, -0.07, -0.08, -0.31], [-0.07, -0.02, -0.02, -0.07]], [[3.25, 2.15, -11.32, -12.79], [2.81, 2.39, -9.33, -16.30], [3.09, 2.40, -5.41, -12.39], [2.46, 1.72, -2.77, -6.24], [1.39, 0.93, -1.29, -2.80], [0.52, 0.33, -0.46, -1.03], [0.14, 0.09, -0.14, -0.32]]],
+    [[[-4.98, -0.65, 0.52, 1.69], [-7.63, -1.54, 0.21, 0.58], [-6.33, -1.89, 0.55, 0.70], [-4.08, -1.57, 0.74, 0.89], [-2.12, -0.91, 0.52, 0.65], [-0.85, -0.36, 0.22, 0.27], [-0.25, -0.10, 0.06, 0.07]], [[-13.00, -11.45, 2.17, 3.33], [-16.49, -9.16, 2.35, 2.80], [-11.96, -5.27, 2.34, 3.01], [-5.98, -2.69, 1.69, 2.40], [-2.74, -1.27, 0.89, 1.33], [-1.05, -0.47, 0.33, 0.50], [-0.31, -0.13, 0.09, 0.13]], [[1.52, 0.40, 0.51, 1.68], [0.41, 0.09, 0.15, 0.52], [0.08, 0.02, 0.04, 0.12], [-0.32, -0.07, -0.09, -0.35], [-0.39, -0.09, -0.12, -0.44], [-0.24, -0.06, -0.06, -0.25], [-0.08, -0.02, -0.03, -0.10]]],
+];
+/// The up cap and the down cap at `CAPS`: dB added to the diode side (averaged over the pairs).
+pub const CAP_UP: [f32; 5] = [0.00, 0.01, 0.00, -0.05, -0.20];
+pub const CAP_DOWN: [f32; 5] = [0.00, 0.01, 0.00, -0.05, -0.21];
+/// Harmonics side alone (Blend 100), dB RMS, at harmonics drive 0, 2 .. 24 dB.
+pub const HARM: [f32; 13] = [-32.78, -32.53, -32.42, -30.13, -24.52, -19.95, -17.21, -15.16, -12.88, -11.30, -10.08, -9.18, -8.42];
+/// How alike the two sides are (-1..1), per up x down x Drive, from a Blend 50 measurement at the
+/// default harmonics drive (12 dB).
+pub const ALIKE: [[[f32; 7]; 3]; 3] = [
+    [[0.54, 0.53, 0.42, 0.29, 0.22, 0.19, 0.17], [0.51, 0.47, 0.38, 0.28, 0.22, 0.19, 0.18], [0.54, 0.54, 0.48, 0.43, 0.32, 0.21, 0.18]],
+    [[0.50, 0.47, 0.38, 0.27, 0.22, 0.19, 0.18], [0.45, 0.37, 0.30, 0.26, 0.23, 0.21, 0.19], [0.50, 0.47, 0.46, 0.45, 0.33, 0.22, 0.18]],
+    [[0.54, 0.54, 0.49, 0.44, 0.32, 0.22, 0.18], [0.51, 0.48, 0.47, 0.46, 0.34, 0.22, 0.18], [0.54, 0.54, 0.54, 0.54, 0.37, 0.23, 0.18]],
+];
+
+/// What harmonics drive (0, 2 .. 24 dB) adds to `ALIKE` (averaged over the pairs at Drive 18). At
+/// low drive the harmonics side is mostly the input upside down (T3 is about -3u), so it cancels.
+pub const ALIKE_H: [f32; 13] = [-1.14, -1.11, -1.08, -0.88, -0.49, -0.16, 0.00, 0.14, 0.29, 0.38, 0.45, 0.48, 0.50];
+
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+fn cap_db(table: &[f32; 5], nf: f32) -> f32 {
+    let c = nf.clamp(CAPS[0], CAPS[4]);
+    let i = (0..4).rev().find(|&i| c >= CAPS[i]).unwrap_or(0);
+    let t = (c / CAPS[i]).ln() / (CAPS[i + 1] / CAPS[i]).ln();
+    lerp(table[i], table[i + 1], t)
+}
+
+fn bias_db(table: &[[f32; 4]; 7], d: f32, bias_pct: f32) -> f32 {
+    let di = (d.floor() as usize).min(5);
+    let at = |i: usize, j: usize| match j {
+        0 => table[i][0],
+        1 => table[i][1],
+        2 => 0.,
+        3 => table[i][2],
+        _ => table[i][3],
+    };
+    let p = ((bias_pct + 100.) / 50.).clamp(0., 4.);
+    let pi = (p.floor() as usize).min(3);
+    let row = |i: usize| lerp(at(i, pi), at(i, pi + 1), p - pi as f32);
+    lerp(row(di), row(di + 1), d - di as f32)
+}
+
+/// The two sides' levels (dB) and how alike they are, for the knobs as they show.
+#[allow(clippy::too_many_arguments)]
+fn sides(up: usize, down: usize, drive_db: f32, up_cap: f32, down_cap: f32, bias_pct: f32, h_drive_db: f32) -> (f32, f32, f32) {
+    let (up, down) = (up.min(2), down.min(2));
+    let d = (drive_db / DRIVE_STEP).clamp(0., 6.);
+    let di = (d.floor() as usize).min(5);
+    let by_drive = |t: &[f32; 7]| lerp(t[di], t[di + 1], d - di as f32);
+    let diode = by_drive(&DIODE[up][down]) + bias_db(&BIAS[up][down], d, bias_pct) + cap_db(&CAP_UP, up_cap) + cap_db(&CAP_DOWN, down_cap);
+    let h = (h_drive_db / 2.).clamp(0., 12.);
+    let hi = (h.floor() as usize).min(11);
+    let harm = lerp(HARM[hi], HARM[hi + 1], h - hi as f32);
+    let alike = by_drive(&ALIKE[up][down]) + lerp(ALIKE_H[hi], ALIKE_H[hi + 1], h - hi as f32);
+    (diode, harm, alike.clamp(-1., 1.))
+}
+
+/// The level (dB) Blend makes of two sides at `diode` and `harm` dB that are `alike`.
+fn blended(diode: f32, harm: f32, alike: f32, blend: f32) -> f32 {
+    let a = (1. - blend) * 10f32.powf(diode / 20.);
+    let c = blend * 10f32.powf(harm / 20.);
+    let p = (a * a + c * c + 2. * alike * a * c).max(1e-12);
+    10. * p.log10()
+}
+
+/// The auto-gain in dB for the knobs as they show (`up`/`down`: 0 silicon, 1 germanium, 2 LED).
+#[allow(clippy::too_many_arguments)]
+pub fn auto_db(up: usize, down: usize, drive_db: f32, blend_pct: f32, up_cap: f32, down_cap: f32, bias_pct: f32, h_drive_db: f32) -> f32 {
+    let (diode, harm, alike) = sides(up, down, drive_db, up_cap, down_cap, bias_pct, h_drive_db);
+    (REF - blended(diode, harm, alike, (blend_pct / 100.).clamp(0., 1.))).clamp(-24., 24.)
+}
+
+/// The same, as a gain.
+#[allow(clippy::too_many_arguments)]
+pub fn auto_gain(up: usize, down: usize, drive_db: f32, blend_pct: f32, up_cap: f32, down_cap: f32, bias_pct: f32, h_drive_db: f32) -> f32 {
+    10f32.powf(auto_db(up, down, drive_db, blend_pct, up_cap, down_cap, bias_pct, h_drive_db) / 20.)
+}
+
+/// Drums and a chord at 48 kHz (`len` samples): what levels are measured on (MULTI's clip).
+pub fn drums_and_chord(len: usize) -> Vec<f32> {
+    let mut seed = 1u64;
+    (0..len)
+        .map(|n| {
+            let tt = n as f32 / 48_000.;
+            let b = (tt / 0.25) as u64;
+            let u = tt % 0.25;
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let h = (seed >> 40) as f32 / (1u64 << 24) as f32 * 2. - 1.;
+            let kick = if b % 4 == 0 { (std::f32::consts::TAU * (50. * u + 2.7 * (1. - (-u / 0.03).exp()))).sin() * (-u / 0.18).exp() } else { 0. };
+            let snare = if b % 4 == 2 { h * (-u * 11.).exp() * 0.45 } else { 0. };
+            let chord: f32 = [220., 277.2, 329.6].iter().map(|f| 0.07 * (std::f32::consts::TAU * f * tt).sin()).sum();
+            0.6 * (0.7 * kick + snare) + chord
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::Engine;
+    use crate::DiodeParam;
+
+    /// Knobs as they show: up, down, drive dB, blend %, up cap, down cap, bias %, h drive dB.
+    #[derive(Clone, Copy)]
+    struct K(usize, usize, f32, f32, f32, f32, f32, f32);
+    const DEF: K = K(1, 2, 18., 35., 22., 22., 0., 12.);
+
+    /// Output level (dB RMS), with the auto-gain (`auto`) or without.
+    fn level_with(x: &[f32], k: K, auto: bool) -> f32 {
+        let c = crate::controls(DiodeParam::from_index(k.0), DiodeParam::from_index(k.1), k.2, k.4, k.5, k.6, [80., 70., 60., 45., 35.], k.7, k.3, 8_200., 100., 1.);
+        let mut e = Engine::new(48_000.);
+        if auto {
+            e.trim = auto_gain(k.0, k.1, k.2, k.3, k.4, k.5, k.6, k.7);
+        }
+        e.prepare(&c);
+        let mut s = 0f64;
+        for &v in x {
+            let y = e.process([v, 0.], 1, &c)[0];
+            s += (y * y) as f64;
+        }
+        10. * (s / x.len() as f64).log10() as f32
+    }
+
+    fn level(x: &[f32], k: K) -> f32 {
+        level_with(x, k, true)
+    }
+
+    #[test]
+    fn default_knobs_get_no_gain() {
+        let K(u, d, dr, b, uc, dc, bi, h) = DEF;
+        assert!(auto_db(u, d, dr, b, uc, dc, bi, h).abs() < 0.6);
+    }
+
+    #[test]
+    fn every_setting_stays_near_the_default_level() {
+        let x = drums_and_chord(48_000);
+        let reference = level(&x, DEF);
+        for up in 0..3 {
+            for down in 0..3 {
+                for drive in [0., 9., 21., 33.] {
+                    for blend in [0., 40., 100.] {
+                        let e = level(&x, K(up, down, drive, blend, 22., 22., 0., 12.)) - reference;
+                        assert!(e.abs() < 2., "up {up} down {down} drive {drive} blend {blend}: {e:+.1} dB");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn autogain_table() {
+        let x = drums_and_chord(72_000);
+        let raw = |k: K| level_with(&x, k, false);
+        let f = |v: f32| format!("{:.2}", v);
+        let names = ["SI", "GE", "LED"];
+        let avg_pairs = |g: &dyn Fn(usize, usize) -> f32| (0..9).map(|i| g(i / 3, i % 3)).sum::<f32>() / 9.;
+        println!("pub const REF: f32 = {};", f(raw(DEF)));
+        let mut diode = [[[0f32; 7]; 3]; 3];
+        println!("pub const DIODE: [[[f32; 7]; 3]; 3] = [");
+        for up in 0..3 {
+            let rows: Vec<String> = (0..3)
+                .map(|down| {
+                    for di in 0..7 {
+                        diode[up][down][di] = raw(K(up, down, di as f32 * DRIVE_STEP, 0., 22., 22., 0., 12.));
+                    }
+                    format!("[{}] /* {}·{} */", diode[up][down].map(f).join(", "), names[up], names[down])
+                })
+                .collect();
+            println!("    [{}],", rows.join(", "));
+        }
+        println!("];");
+        let harm: Vec<f32> = (0..13).map(|i| raw(K(1, 2, 18., 100., 22., 22., 0., i as f32 * 2.))).collect();
+        println!("pub const HARM: [f32; 13] = [{}];", harm.iter().map(|&v| f(v)).collect::<Vec<_>>().join(", "));
+        println!("pub const ALIKE: [[[f32; 7]; 3]; 3] = [");
+        for up in 0..3 {
+            let rows: Vec<String> = (0..3)
+                .map(|down| {
+                    let v: Vec<String> = (0..7)
+                        .map(|di| {
+                            let l50 = raw(K(up, down, di as f32 * DRIVE_STEP, 50., 22., 22., 0., 12.));
+                            let a = 0.5 * 10f32.powf(diode[up][down][di] / 20.);
+                            let c = 0.5 * 10f32.powf(harm[6] / 20.);
+                            f(((10f32.powf(l50 / 10.) - a * a - c * c) / (2. * a * c)).clamp(-1., 1.))
+                        })
+                        .collect();
+                    format!("[{}]", v.join(", "))
+                })
+                .collect();
+            println!("    [{}],", rows.join(", "));
+        }
+        println!("];");
+        // ALIKE_H: rho at each harmonics drive, minus rho at 12 dB, averaged over the pairs (Drive 18).
+        let rho = |u: usize, d: usize, hd: f32, hl: f32| {
+            let l50 = raw(K(u, d, 18., 50., 22., 22., 0., hd));
+            let a = 0.5 * 10f32.powf(diode[u][d][3] / 20.);
+            let c = 0.5 * 10f32.powf(hl / 20.);
+            (10f32.powf(l50 / 10.) - a * a - c * c) / (2. * a * c)
+        };
+        let base = avg_pairs(&|u, d| rho(u, d, 12., harm[6]));
+        let ah: Vec<String> = (0..13).map(|i| f(avg_pairs(&|u, d| rho(u, d, i as f32 * 2., harm[i])) - base)).collect();
+        println!("pub const ALIKE_H: [f32; 13] = [{}];", ah.join(", "));
+        println!("pub const BIAS: [[[[f32; 4]; 7]; 3]; 3] = [");
+        for up in 0..3 {
+            let rows: Vec<String> = (0..3)
+                .map(|down| {
+                    let v: Vec<String> = (0..7)
+                        .map(|di| {
+                            let drive = di as f32 * DRIVE_STEP;
+                            let v: Vec<String> = [-100f32, -50., 50., 100.].iter().map(|&b| f(raw(K(up, down, drive, 0., 22., 22., b, 12.)) - diode[up][down][di])).collect();
+                            format!("[{}]", v.join(", "))
+                        })
+                        .collect();
+                    format!("[{}]", v.join(", "))
+                })
+                .collect();
+            println!("    [{}],", rows.join(", "));
+        }
+        println!("];");
+        let avg = |g: &dyn Fn(usize, usize) -> f32| (0..9).map(|i| g(i / 3, i % 3)).sum::<f32>() / 9.;
+        let cu: Vec<String> = CAPS.iter().map(|&c| f(avg(&|u, d| raw(K(u, d, 18., 0., c, 22., 0., 12.)) - diode[u][d][3]))).collect();
+        println!("pub const CAP_UP: [f32; 5] = [{}];", cu.join(", "));
+        let cd: Vec<String> = CAPS.iter().map(|&c| f(avg(&|u, d| raw(K(u, d, 18., 0., 22., c, 0., 12.)) - diode[u][d][3]))).collect();
+        println!("pub const CAP_DOWN: [f32; 5] = [{}];", cd.join(", "));
+        let reference = level(&x, DEF);
+        // How far the level strays over a spread of settings in between, with the tables as they are.
+        let (mut worst, mut n, mut sum) = (0f32, 0, 0f32);
+        for up in 0..3 {
+            for down in 0..3 {
+                for drive in [3., 15., 27., 33.] {
+                    for blend in [0., 25., 75., 100.] {
+                        for (cap, bias, h) in [(22., 0., 12.), (5., 60., 6.), (100., -35., 20.)] {
+                            let e = level(&x, K(up, down, drive, blend, cap, cap, bias, h)) - reference;
+                            worst = worst.max(e.abs());
+                            sum += e.abs();
+                            n += 1;
+                            if e.abs() > 2.5 {
+                                println!("OFF {e:+5.1} dB  {}·{} drive {drive} blend {blend} cap {cap} bias {bias} h {h}", names[up], names[down]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        println!("// {n} settings: mean {:.2} dB off, worst {:.1} dB", sum / n as f32, worst);
+    }
+
+}

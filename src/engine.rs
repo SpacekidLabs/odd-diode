@@ -60,11 +60,15 @@ pub struct Engine {
     /// The diode output scaled to about ±0.5 (from the two knees), near a full-scale input's level.
     norm: f32,
     quality: Quality,
+    /// Auto-gain: scales the fuzzed sound only (1 = as it is), before Mix. See `autogain`.
+    pub trim: f32,
+    trim_step: f32,
+    trim_left: usize,
 }
 
 impl Engine {
     pub fn new(sample_rate: f32) -> Self {
-        Self { sr: sample_rate, ch: [Channel::new(), Channel::new()], dc_r: 1. - std::f32::consts::TAU * 10. / sample_rate, tone_hz: 0., norm: 1., quality: Quality::Low }
+        Self { sr: sample_rate, ch: [Channel::new(), Channel::new()], dc_r: 1. - std::f32::consts::TAU * 10. / sample_rate, tone_hz: 0., norm: 1., quality: Quality::Low, trim: 1., trim_step: 0., trim_left: 0 }
     }
 
     pub fn reset(&mut self) {
@@ -94,8 +98,23 @@ impl Engine {
         self.norm = 1. / (c.up.kind.knee() + c.down.kind.knee());
     }
 
+    /// Moves the auto-gain to `gain` in a straight line over `over` frames (no steps when knobs move).
+    pub fn set_trim(&mut self, gain: f32, over: usize) {
+        if over == 0 {
+            self.trim = gain;
+            self.trim_left = 0;
+        } else {
+            self.trim_step = (gain - self.trim) / over as f32;
+            self.trim_left = over;
+        }
+    }
+
     /// One frame. `n` channels in use (1 or 2).
     pub fn process(&mut self, x: [f32; 2], n: usize, c: &Controls) -> [f32; 2] {
+        if self.trim_left > 0 {
+            self.trim += self.trim_step;
+            self.trim_left -= 1;
+        }
         let os = self.ch[0].os.factor();
         let dt = 1. / (self.sr * os as f32);
         let chans = n.min(2);
@@ -138,7 +157,7 @@ impl Engine {
             let b = wet - ch.dc_x + self.dc_r * ch.dc_y;
             ch.dc_x = wet;
             ch.dc_y = if b.abs() < 1e-20 { 0. } else { b };
-            let wet = ch.tone.run(b);
+            let wet = ch.tone.run(b) * self.trim;
             let late = ch.dry[ch.pos];
             ch.dry[ch.pos] = x[i];
             ch.pos = (ch.pos + 1) % LATENCY;

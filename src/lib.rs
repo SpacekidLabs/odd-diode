@@ -11,6 +11,7 @@ use std::sync::{
     Arc, RwLock,
 };
 
+pub mod autogain;
 pub mod diode;
 pub mod dsp;
 mod editor;
@@ -126,6 +127,9 @@ pub struct OddDiodeParams {
     /// Oversampling. Not part of presets: it is about the computer, not the sound.
     #[id = "quality"]
     pub quality: EnumParam<QualityParam>,
+    /// The host's bypass too: the dry sound, in time (the effect keeps running behind it).
+    #[id = "bypass"]
+    pub bypass: BoolParam,
     /// The last preset picked, shown in the editor.
     #[persist = "preset"]
     pub preset: Arc<RwLock<String>>,
@@ -176,6 +180,7 @@ impl Default for OddDiodeParams {
             .with_value_to_string(formatters::v2s_f32_gain_to_db(1))
             .with_string_to_value(formatters::s2v_f32_gain_to_db()),
             quality: EnumParam::new("Quality", QualityParam::Low),
+            bypass: BoolParam::new("Bypass", false).make_bypass(),
             preset: Arc::new(RwLock::new("Broken Radio".into())),
             editor_state: EguiState::from_size(editor::WIDTH as u32, editor::HEIGHT as u32),
         }
@@ -231,9 +236,12 @@ pub struct OddDiode {
     shared: Arc<Shared>,
     engine: Engine,
     channels: usize,
-    /// The input delayed by the latency, so the window's in and out line up.
-    late: [f32; LATENCY],
+    /// The input delayed by the latency: the window's in line, and the dry sound for bypass.
+    late: [[f32; 2]; LATENCY],
     late_pos: usize,
+    /// How far bypass has faded in (0..1), and the step per sample (20 ms).
+    bypassed: f32,
+    fade: f32,
     #[cfg(feature = "demo")]
     demo_t: u64,
 }
@@ -245,11 +253,21 @@ impl Default for OddDiode {
             shared: Arc::new(Shared::default()),
             engine: Engine::new(48_000.),
             channels: 2,
-            late: [0.; LATENCY],
+            late: [[0.; 2]; LATENCY],
             late_pos: 0,
+            bypassed: 0.,
+            fade: 1. / (0.02 * 48_000.),
             #[cfg(feature = "demo")]
             demo_t: 0,
         }
+    }
+}
+
+impl OddDiode {
+    /// The auto-gain for the knobs as they are now.
+    fn auto_gain(&self) -> f32 {
+        let p = &self.params;
+        autogain::auto_gain(p.up.value().index(), p.down.value().index(), p.drive.value(), p.blend.value(), p.up_cap.value(), p.down_cap.value(), p.bias.value(), p.h_drive.value())
     }
 }
 
@@ -279,13 +297,17 @@ impl Plugin for OddDiode {
     fn initialize(&mut self, layout: &AudioIOLayout, buffer_config: &BufferConfig, context: &mut impl InitContext<Self>) -> bool {
         self.channels = layout.main_output_channels.map(|c| c.get() as usize).unwrap_or(2).min(2);
         self.engine = Engine::new(buffer_config.sample_rate);
+        self.engine.set_trim(self.auto_gain(), 0);
+        self.fade = 1. / (0.02 * buffer_config.sample_rate);
+        self.bypassed = if self.params.bypass.value() { 1. } else { 0. };
         context.set_latency_samples(LATENCY as u32);
         true
     }
 
     fn reset(&mut self) {
         self.engine.reset();
-        self.late = [0.; LATENCY];
+        self.late = [[0.; 2]; LATENCY];
+        self.engine.set_trim(self.auto_gain(), 0);
     }
 
     fn process(&mut self, buffer: &mut Buffer, _aux: &mut AuxiliaryBuffers, _context: &mut impl ProcessContext<Self>) -> ProcessStatus {
@@ -293,22 +315,16 @@ impl Plugin for OddDiode {
         let n = self.channels;
         let (up, down) = (p.up.value(), p.down.value());
         self.engine.set_quality(p.quality.value().quality());
+        let bypass = if p.bypass.value() { 1. } else { 0. };
         for (k, mut frame) in buffer.iter_samples().enumerate() {
             let levels = p.harmonics().map(|h| h.smoothed.next());
-            let c = controls(
-                up,
-                down,
-                p.drive.smoothed.next(),
-                p.up_cap.smoothed.next(),
-                p.down_cap.smoothed.next(),
-                p.bias.smoothed.next(),
-                levels,
-                p.h_drive.smoothed.next(),
-                p.blend.smoothed.next(),
-                p.tone.smoothed.next(),
-                p.mix.smoothed.next(),
-                p.output.smoothed.next(),
-            );
+            let (drive, up_cap, down_cap, bias, h_drive, blend) =
+                (p.drive.smoothed.next(), p.up_cap.smoothed.next(), p.down_cap.smoothed.next(), p.bias.smoothed.next(), p.h_drive.smoothed.next(), p.blend.smoothed.next());
+            let c = controls(up, down, drive, up_cap, down_cap, bias, levels, h_drive, blend, p.tone.smoothed.next(), p.mix.smoothed.next(), p.output.smoothed.next());
+            if k % 32 == 0 {
+                // Auto-gain (as MULTI's DIODE): from the knobs, glided over the next 32 samples.
+                self.engine.set_trim(autogain::auto_gain(up.index(), down.index(), drive, blend, up_cap, down_cap, bias, h_drive), 32);
+            }
             if k % 32 == 0 {
                 self.engine.prepare(&c);
             }
@@ -325,15 +341,19 @@ impl Plugin for OddDiode {
                 let v = 0.6 * (std::f32::consts::TAU * f * tt).sin() + 0.15 * (std::f32::consts::TAU * 2. * f * tt).sin();
                 x = [v, v];
             }
-            let y = self.engine.process(x, n, &c);
+            let fx = self.engine.process(x, n, &c);
+            let late = self.late[self.late_pos];
+            self.late[self.late_pos] = x;
+            self.late_pos = (self.late_pos + 1) % LATENCY;
+            // Bypass fades over 20 ms to the dry sound, in time with the effect.
+            self.bypassed += (bypass - self.bypassed).clamp(-self.fade, self.fade);
+            let b = self.bypassed;
+            let y = [fx[0] * (1. - b) + late[0] * b, fx[1] * (1. - b) + late[1] * b];
             for (i, s) in frame.iter_mut().enumerate().take(2) {
                 *s = y[i];
             }
-            let late = self.late[self.late_pos];
-            self.late[self.late_pos] = x[0];
-            self.late_pos = (self.late_pos + 1) % LATENCY;
             let w = self.shared.written.load(Relaxed);
-            self.shared.input[w as usize % SCOPE].store(late.to_bits(), Relaxed);
+            self.shared.input[w as usize % SCOPE].store(late[0].to_bits(), Relaxed);
             self.shared.output[w as usize % SCOPE].store(y[0].to_bits(), Relaxed);
             self.shared.written.store(w + 1, Relaxed);
         }

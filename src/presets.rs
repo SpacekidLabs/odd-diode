@@ -111,6 +111,11 @@ pub fn controls(q: &Preset) -> crate::engine::Controls {
     )
 }
 
+/// The auto-gain for a preset (see `autogain`).
+pub fn trim(q: &Preset) -> f32 {
+    crate::autogain::auto_gain(q.up, q.down, q.drive, q.blend, q.up_cap, q.down_cap, q.bias, q.h_drive)
+}
+
 const EXTENSION: &str = "odddiodepreset";
 const MAX_FILE: u64 = 64 * 1024;
 
