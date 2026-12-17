@@ -48,7 +48,9 @@ const RING: Color32 = Color32::from_rgb(0x8f, 0x74, 0xc6);
 // ---------------------------------------------------------------- layout (points)
 const HEAD: f32 = 64.;
 /// Left edge of the BYPASS button in the top bar.
-const BYPASS_X: f32 = 470.;
+const BYPASS_X: f32 = 470. + RIGHT;
+/// The top bar's controls moved right by this when the logo went beside the title (logo pick A).
+const RIGHT: f32 = 117.;
 const ZERO_TOP: f32 = 302.;
 const ZERO_BOT: f32 = 386.;
 const BOTTOM: f32 = 640.;
@@ -547,7 +549,7 @@ fn die(ui: &Ui, c: Pos2, ink: Color32) {
 /// Oversampling: LOW (4x) / HIGH (8x) as two words; the one in use is underlined.
 fn quality(ui: &mut Ui, at: At, setter: &ParamSetter, p: &OddDiodeParams) {
     let now = p.quality.value();
-    let mut x = 591.;
+    let mut x = 591. + RIGHT;
     for (q, name, hint) in [
         (QualityParam::Low, "LOW", "Low quality: 4x oversampling, light on CPU"),
         (QualityParam::High, "HIGH", "High quality: 8x oversampling, less aliasing on high notes, about twice the CPU"),
@@ -598,7 +600,11 @@ fn bypass(ui: &Ui, at: At, setter: &ParamSetter, p: &OddDiodeParams) {
 }
 
 fn header(ui: &mut Ui, at: At, setter: &ParamSetter, p: &OddDiodeParams, view: &mut View) {
-    ui.painter().text(at.p(24., HEAD / 2.), Align2::LEFT_CENTER, "ODD DIODE.", wide(30.), INK);
+    let title = ui.painter().text(at.p(24., HEAD / 2.), Align2::LEFT_CENTER, "ODD DIODE.", wide(30.), INK);
+    // A hairline, then the SpaceKidLabs logo in ink, as in GENDY, FAX, ALIAS and BIRD (logo pick A).
+    let (cy, rule) = (HEAD / 2., title.max.x + 12.);
+    ui.painter().line_segment([pos2(rule, at.p(0., cy - 14.).y), pos2(rule, at.p(0., cy + 14.).y)], Stroke::new(1., INK.gamma_multiply(0.45)));
+    spacekidlabs(ui, pos2(rule + 11., at.p(0., cy).y), 0.38, INK);
 
     let name = p.preset.read().map(|n| n.clone()).unwrap_or_default();
     let clean = name.trim_end_matches('*').to_string();
@@ -609,7 +615,7 @@ fn header(ui: &mut Ui, at: At, setter: &ParamSetter, p: &OddDiodeParams, view: &
     bypass(ui, at, setter, p);
 
     // ‹ PRESET → on a thick underline.
-    let box_r = at.r(695., 12., 260., 34.);
+    let box_r = at.r(695. + RIGHT, 12., 260., 34.);
     ui.painter().rect_filled(Rect::from_min_size(box_r.left_bottom(), vec2(box_r.width(), 3.)), 0, INK);
     let prev = ui.interact(Rect::from_min_size(box_r.min, vec2(34., box_r.height())), Id::new("prev"), Sense::click());
     let next = ui.interact(Rect::from_min_size(box_r.right_top() - vec2(34., 0.), vec2(34., box_r.height())), Id::new("next"), Sense::click());
@@ -645,19 +651,18 @@ fn header(ui: &mut Ui, at: At, setter: &ParamSetter, p: &OddDiodeParams, view: &
         view.library.refresh();
         view.popup = if matches!(view.popup, Popup::Menu) { Popup::None } else { Popup::Menu };
     }
-    let save = at.r(971., 12., 36., 36.);
+    let save = at.r(971. + RIGHT, 12., 36., 36.);
     let (r, ink) = icon_button(ui, save, "save");
     if r.on_hover_text("Save preset").clicked() {
         view.popup = Popup::Save(if FACTORY.iter().any(|q| q.name == clean) { String::new() } else { clean.clone() });
     }
     floppy(ui, save.center(), ink);
-    let dice = at.r(1023., 12., 36., 36.);
+    let dice = at.r(1023. + RIGHT, 12., 36., 36.);
     let (r, ink) = icon_button(ui, dice, "random");
     if r.on_hover_text("Random: new diodes, drive and harmonics (Mix and Out stay)").clicked() {
         random(setter, p, view);
     }
     die(ui, dice.center(), ink);
-    spacekidlabs(ui, at.p(1078., HEAD / 2.), 0.4, INK);
 
     let ctx = ui.ctx().clone();
     match &mut view.popup {
