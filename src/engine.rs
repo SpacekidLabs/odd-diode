@@ -62,13 +62,16 @@ pub struct Engine {
     quality: Quality,
     /// Auto-gain: scales the fuzzed sound only (1 = as it is), before Mix. See `autogain`.
     pub trim: f32,
+    /// What the window draws: the output as it would be without the auto-gain, so the wave shows
+    /// how hard the diodes clip (the sound itself is trimmed). Per channel, from the last frame.
+    pub shown: [f32; 2],
     trim_step: f32,
     trim_left: usize,
 }
 
 impl Engine {
     pub fn new(sample_rate: f32) -> Self {
-        Self { sr: sample_rate, ch: [Channel::new(), Channel::new()], dc_r: 1. - std::f32::consts::TAU * 10. / sample_rate, tone_hz: 0., norm: 1., quality: Quality::Low, trim: 1., trim_step: 0., trim_left: 0 }
+        Self { sr: sample_rate, ch: [Channel::new(), Channel::new()], dc_r: 1. - std::f32::consts::TAU * 10. / sample_rate, tone_hz: 0., norm: 1., quality: Quality::Low, trim: 1., shown: [0.; 2], trim_step: 0., trim_left: 0 }
     }
 
     pub fn reset(&mut self) {
@@ -157,11 +160,13 @@ impl Engine {
             let b = wet - ch.dc_x + self.dc_r * ch.dc_y;
             ch.dc_x = wet;
             ch.dc_y = if b.abs() < 1e-20 { 0. } else { b };
-            let wet = ch.tone.run(b) * self.trim;
+            let pre = ch.tone.run(b);
+            let wet = pre * self.trim;
             let late = ch.dry[ch.pos];
             ch.dry[ch.pos] = x[i];
             ch.pos = (ch.pos + 1) % LATENCY;
             y[i] = (late * (1. - c.mix) + wet * c.mix) * c.output;
+            self.shown[i] = (late * (1. - c.mix) + pre * c.mix) * c.output;
         }
         y
     }

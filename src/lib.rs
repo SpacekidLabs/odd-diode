@@ -207,7 +207,8 @@ pub fn controls(up: DiodeParam, down: DiodeParam, drive_db: f32, up_cap_nf: f32,
 /// Samples kept for the window's wave.
 pub const SCOPE: usize = 4096;
 
-/// What the window shows, written by the audio thread: the input and the output (left channel).
+/// What the window shows, written by the audio thread: the input and the output before the
+/// auto-gain (left channel).
 pub struct Shared {
     pub input: Vec<AtomicU32>,
     pub output: Vec<AtomicU32>,
@@ -349,12 +350,14 @@ impl Plugin for OddDiode {
             self.bypassed += (bypass - self.bypassed).clamp(-self.fade, self.fade);
             let b = self.bypassed;
             let y = [fx[0] * (1. - b) + late[0] * b, fx[1] * (1. - b) + late[1] * b];
+            // The wave is drawn before the auto-gain: how hard the diodes clip, not how loud it is.
+            let shown = self.engine.shown[0] * (1. - b) + late[0] * b;
             for (i, s) in frame.iter_mut().enumerate().take(2) {
                 *s = y[i];
             }
             let w = self.shared.written.load(Relaxed);
             self.shared.input[w as usize % SCOPE].store(late[0].to_bits(), Relaxed);
-            self.shared.output[w as usize % SCOPE].store(y[0].to_bits(), Relaxed);
+            self.shared.output[w as usize % SCOPE].store(shown.to_bits(), Relaxed);
             self.shared.written.store(w + 1, Relaxed);
         }
         ProcessStatus::Normal
