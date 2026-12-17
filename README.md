@@ -1,6 +1,6 @@
 # ODD DIODE
 
-A SpaceKidLabs distortion for synths and drum machines. It is a diode clipper with its own diode on each side of the wave, plus odd harmonics.
+A SpaceKidLabs diode distortion: a diode clipper with its own diode on each side of the wave, plus odd harmonics.
 
 ![ODD DIODE](docs/odd-diode-editor.png)
 
