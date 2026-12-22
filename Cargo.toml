@@ -1,6 +1,6 @@
 [package]
 name = "odd_diode"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "ODD DIODE: a diode clipper with its own diode on each side of the wave, plus odd harmonics"
