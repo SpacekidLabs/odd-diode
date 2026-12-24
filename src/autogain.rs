@@ -7,6 +7,7 @@
 //! It prints each table as it is now plus what is still off, ready to paste back.
 
 use crate::autogain_odd as odd;
+use crate::autogain_sliders::{POWER, SHARED};
 
 /// Drive steps the tables are measured at (dB).
 const DRIVE_STEP: f32 = 6.;
@@ -125,17 +126,50 @@ fn blended(diode: f32, harm: f32, alike: f32, blend: f32) -> f32 {
     10. * p.log10()
 }
 
+/// How much louder than it should be the sound may get before `over` turns it down (dB).
+const SLACK: f32 = 1.5;
+
+/// The tables above know the harmonic sliders only as they start (80, 70, 60, 45, 35 %). Set
+/// otherwise, at a low harmonics drive and a high Blend, the sound came out up to 20 dB too loud.
+/// This works the level out again with the sliders as they are (`levels`, 0..1) and gives how far
+/// `gain` (dB) would then overshoot. Only that is taken off: a sound that was fine keeps its level.
+fn over(gain: f32, diode: f32, drive_db: f32, h_drive_db: f32, blend: f32, levels: &[f32; 5]) -> f32 {
+    let spot = |v: f32, most: usize| {
+        let i = (v.floor() as usize).min(most - 1);
+        (i, (v - i as f32).clamp(0., 1.))
+    };
+    let (di, dt) = spot((drive_db / DRIVE_STEP).max(0.), 10);
+    let (hi, ht) = spot((h_drive_db / 2.).max(0.), 12);
+    // As `diode::harmonics` mixes them: half of the tone itself, then the five, over their sum.
+    let l = [0.5, levels[0], levels[1], levels[2], levels[3], levels[4]];
+    let sum: f32 = l.iter().sum();
+    let (mut harm, mut shared, mut n) = (0., 0., 0);
+    for i in 0..6 {
+        for j in i..6 {
+            harm += l[i] * l[j] * if i == j { 1. } else { 2. } * lerp(POWER[hi][n], POWER[hi + 1][n], ht);
+            n += 1;
+        }
+        let at = |d: usize| lerp(SHARED[d][hi][i], SHARED[d][hi + 1][i], ht);
+        shared += l[i] * lerp(at(di), at(di + 1), dt);
+    }
+    let a = (1. - blend) * 10f32.powf(diode / 20.);
+    let p = a * a + blend * blend * harm / (sum * sum) + 2. * a * blend * shared / sum;
+    (10. * p.max(1e-12).log10() + gain - REF - SLACK).max(0.)
+}
+
 /// The auto-gain in dB for the knobs as they show (`up`/`down`: 0 silicon, 1 germanium, 2 LED, 3 hot, 4 open, 5 snap).
 #[allow(clippy::too_many_arguments)]
-pub fn auto_db(up: usize, down: usize, drive_db: f32, blend_pct: f32, up_cap: f32, down_cap: f32, bias_pct: f32, h_drive_db: f32) -> f32 {
+pub fn auto_db(up: usize, down: usize, drive_db: f32, blend_pct: f32, up_cap: f32, down_cap: f32, bias_pct: f32, h_drive_db: f32, levels: &[f32; 5]) -> f32 {
     let (diode, harm, alike) = sides(up, down, drive_db, up_cap, down_cap, bias_pct, h_drive_db);
-    (REF - blended(diode, harm, alike, (blend_pct / 100.).clamp(0., 1.))).clamp(-24., 24.)
+    let blend = (blend_pct / 100.).clamp(0., 1.);
+    let gain = (REF - blended(diode, harm, alike, blend)).clamp(-24., 24.);
+    gain - over(gain, diode, drive_db, h_drive_db, blend, levels)
 }
 
 /// The same, as a gain.
 #[allow(clippy::too_many_arguments)]
-pub fn auto_gain(up: usize, down: usize, drive_db: f32, blend_pct: f32, up_cap: f32, down_cap: f32, bias_pct: f32, h_drive_db: f32) -> f32 {
-    10f32.powf(auto_db(up, down, drive_db, blend_pct, up_cap, down_cap, bias_pct, h_drive_db) / 20.)
+pub fn auto_gain(up: usize, down: usize, drive_db: f32, blend_pct: f32, up_cap: f32, down_cap: f32, bias_pct: f32, h_drive_db: f32, levels: &[f32; 5]) -> f32 {
+    10f32.powf(auto_db(up, down, drive_db, blend_pct, up_cap, down_cap, bias_pct, h_drive_db, levels) / 20.)
 }
 
 /// Drums and a chord at 48 kHz (`len` samples): what levels are measured on (MULTI's clip).
@@ -166,6 +200,8 @@ mod tests {
     #[derive(Clone, Copy)]
     struct K(usize, usize, f32, f32, f32, f32, f32, f32);
     const DEF: K = K(1, 2, 18., 35., 22., 22., 0., 12.);
+    /// The harmonic sliders as they start.
+    const STARTS: [f32; 5] = [0.8, 0.7, 0.6, 0.45, 0.35];
 
     /// Output level (dB RMS), with the auto-gain (`auto`) or without.
     fn level_with(x: &[f32], k: K, auto: bool) -> f32 {
@@ -174,7 +210,7 @@ mod tests {
         let c = crate::engine::Controls { hot: k.2 > 36., ..c };
         let mut e = Engine::new(48_000.);
         if auto {
-            e.trim = auto_gain(k.0, k.1, k.2, k.3, k.4, k.5, k.6, k.7);
+            e.trim = auto_gain(k.0, k.1, k.2, k.3, k.4, k.5, k.6, k.7, &STARTS);
         }
         e.prepare(&c);
         let mut s = 0f64;
@@ -192,7 +228,7 @@ mod tests {
     #[test]
     fn default_knobs_get_no_gain() {
         let K(u, d, dr, b, uc, dc, bi, h) = DEF;
-        assert!(auto_db(u, d, dr, b, uc, dc, bi, h).abs() < 0.6);
+        assert!(auto_db(u, d, dr, b, uc, dc, bi, h, &STARTS).abs() < 0.6);
     }
 
     #[test]
@@ -276,6 +312,126 @@ mod tests {
             let limit = if (*up == HOT || *down == HOT) && *blend > 0. { 4. } else { 2. };
             assert!(e.abs() < limit, "up {up} down {down} drive {drive} blend {blend}: {e:+.1} dB");
         }
+    }
+
+    /// `n` presses of the Random button (the ranges of `editor::random`): how far each is from the
+    /// default sound's level (dB) with the auto-gain, and what `over` took off.
+    fn random_presses(n: usize, boost: bool, input: f32) -> Vec<(K, [f32; 5], f32, f32)> {
+        let x: Vec<f32> = drums_and_chord(48_000).iter().map(|v| v * input).collect();
+        let mut seed = 99u32;
+        let mut r = |a: f32, b: f32| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            a + (b - a) * ((seed >> 8) as f32 / 16_777_216.)
+        };
+        let all: Vec<(K, [f32; 5])> = (0..n)
+            .map(|_| {
+                let (up, down) = (r(0., 5.999) as usize, r(0., 5.999) as usize);
+                let bias = if r(0., 1.) < 0.4 { r(-50., 50.) } else { 0. };
+                let levels = [0; 5].map(|_| if r(0., 1.) < 0.7 { r(0.1, 0.9) } else { 0. });
+                let blend = if r(0., 1.) < 0.3 { 0. } else { r(10., 90.) };
+                (K(up, down, crate::boosted(r(6., 32.), boost), blend, r(6., 80.), r(6., 80.), bias, r(4., 20.)), levels)
+            })
+            .collect();
+        let play = |k: K, levels: [f32; 5], gain: f32| {
+            let c = crate::controls(DiodeParam::from_index(k.0), DiodeParam::from_index(k.1), k.2, k.4, k.5, k.6, levels.map(|l| l * 100.), k.7, k.3, 8_200., 100., 1.);
+            let mut e = Engine::new(48_000.);
+            e.trim = 10f32.powf(gain / 20.);
+            e.prepare(&crate::engine::Controls { hot: boost, ..c });
+            let s: f64 = x.iter().map(|&v| (e.process([v, 0.], 1, &c)[0] as f64).powi(2)).sum();
+            10. * (s / x.len() as f64).log10() as f32
+        };
+        let K(u, d, dr, b, uc, dc, bi, h) = DEF;
+        let reference = play(DEF, STARTS, auto_db(u, d, dr, b, uc, dc, bi, h, &STARTS));
+        each(&all, |&(k, levels)| {
+            let K(u, d, dr, b, uc, dc, bi, h) = k;
+            let gain = auto_db(u, d, dr, b, uc, dc, bi, h, &levels);
+            let (diode, harm, alike) = sides(u, d, dr, uc, dc, bi, h);
+            let before = (REF - blended(diode, harm, alike, b / 100.)).clamp(-24., 24.);
+            (k, levels, play(k, levels, gain) - reference, before - gain)
+        })
+    }
+
+    #[test]
+    fn random_is_never_far_too_loud() {
+        for (k, levels, off, _) in random_presses(300, false, 1.) {
+            assert!(off < 6., "{off:+.1} dB: {}/{} drive {} blend {} h {} levels {levels:?}", k.0, k.1, k.2, k.3, k.7);
+        }
+    }
+
+    /// cargo test --release --lib random_spread -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn random_spread() {
+        for (boost, input) in [(false, 1.), (false, 0.4), (true, 1.)] {
+            let v = random_presses(1200, boost, input);
+            let line = |name: &str, f: &dyn Fn(&(K, [f32; 5], f32, f32)) -> f32| {
+                let mut l: Vec<f32> = v.iter().map(f).collect();
+                l.sort_by(f32::total_cmp);
+                println!("  {name:7} quietest {:+5.1}  5% {:+5.1}  half {:+5.1}  95% {:+5.1}  loudest {:+5.1} dB, over +6 dB: {}", l[0], l[60], l[600], l[1140], l[1199], l.iter().filter(|x| **x > 6.).count());
+            };
+            println!("BOOST {boost}, input x{input}");
+            line("before", &|r| r.2 + r.3);
+            line("now", &|r| r.2);
+            println!("  turned down: {} of 1200; of the ones under +3 dB before: {}, by at most {:.1} dB", v.iter().filter(|r| r.3 > 0.05).count(), v.iter().filter(|r| r.3 > 0.05 && r.2 + r.3 < 3.).count(), v.iter().filter(|r| r.2 + r.3 < 3.).fold(0f32, |a, r| a.max(r.3)));
+            let mut w: Vec<_> = v.iter().collect();
+            w.sort_by(|a, b| b.2.total_cmp(&a.2));
+            for (k, l, off, less) in w.iter().take(3) {
+                println!("  {off:+.1} (was {:+.1}): {}/{} drive {:.0} blend {:.0} caps {:.0} {:.0} bias {:.0} h {:.0} levels {l:.1?}", off + less, k.0, k.1, k.2, k.3, k.4, k.5, k.6, k.7);
+            }
+        }
+        for q in crate::presets::FACTORY {
+            let (diode, harm, alike) = sides(q.up, q.down, crate::boosted(q.drive, q.boost), q.up_cap, q.down_cap, q.bias, q.h_drive);
+            let before = (REF - blended(diode, harm, alike, q.blend / 100.)).clamp(-24., 24.);
+            println!("  {:16} turned down {:.2} dB", q.name, before - 20. * crate::presets::trim(q).log10());
+        }
+    }
+
+    /// Writes src/autogain_sliders.rs: cargo test --release --lib slider_table -- --ignored
+    #[test]
+    #[ignore]
+    fn slider_table() {
+        use crate::dsp::{Biquad, Kind};
+        let x = drums_and_chord(72_000);
+        // Each harmonic by itself (and the tone), with the engine's DC block and Tone, late as it is.
+        let part = |k: usize, h_db: f32| -> Vec<f32> {
+            let mut tone = Biquad::flat();
+            tone.set(Kind::Lp, 48_000., 8_200., 0.707, 0.);
+            let (g, r, mut px, mut py) = (10f32.powf(h_db / 20.), 1. - std::f32::consts::TAU * 10. / 48_000., 0., 0.);
+            let late = std::iter::repeat_n(0., crate::diode::LATENCY).chain(x.iter().copied()).take(x.len());
+            late.map(|v| {
+                let u = ((1.3 * v * g).tanh() / 1.3f32.tanh()).clamp(-1., 1.);
+                let y = 0.5 * crate::diode::cheby(k, u);
+                py = y - px + r * py;
+                px = y;
+                tone.run(py)
+            })
+            .collect()
+        };
+        let dot = |a: &[f32], b: &[f32]| (a.iter().zip(b).map(|(a, b)| (a * b) as f64).sum::<f64>() / a.len() as f64) as f32;
+        let parts: Vec<Vec<Vec<f32>>> = (0..13).map(|h| [1, 3, 5, 7, 9, 11].iter().map(|&k| part(k, h as f32 * 2.)).collect()).collect();
+        let power: Vec<Vec<f32>> = parts.iter().map(|p| (0..6).flat_map(|i| (i..6).map(move |j| (i, j))).map(|(i, j)| dot(&p[i], &p[j])).collect()).collect();
+        // What each has in common with the diode side at a level of 1, averaged over the pairs.
+        let pairs: Vec<(usize, usize)> = (0..36).map(|i| (i / 6, i % 6)).collect();
+        let shared: Vec<Vec<Vec<f32>>> = (0..11)
+            .map(|di| {
+                let all = each(&pairs, |&(u, d)| {
+                    let drive = di as f32 * DRIVE_STEP;
+                    let c = crate::controls(DiodeParam::from_index(u), DiodeParam::from_index(d), drive, 22., 22., 0., [0.; 5], 12., 0., 8_200., 100., 1.);
+                    let c = crate::engine::Controls { hot: drive > 36., ..c };
+                    let mut e = Engine::new(48_000.);
+                    e.prepare(&c);
+                    let y: Vec<f32> = x.iter().map(|&v| e.process([v, 0.], 1, &c)[0]).collect();
+                    let level = dot(&y, &y).sqrt();
+                    parts.iter().map(|p| p.iter().map(|b| dot(&y, b) / level).collect::<Vec<f32>>()).collect::<Vec<_>>()
+                });
+                (0..13).map(|h| (0..6).map(|k| all.iter().map(|a| a[h][k]).sum::<f32>() / 36.).collect()).collect()
+            })
+            .collect();
+        let list = |v: &[f32]| format!("[{}]", v.iter().map(|v| format!("{v:.5}")).collect::<Vec<_>>().join(", "));
+        let mut s = String::from("//! What `autogain::over` needs to know about the harmonic sliders. Measured and written by\n//!   cargo test --release --lib slider_table -- --ignored\n\n");
+        s += &format!("/// Per harmonics drive (0, 2 .. 24 dB): the power of each two of the tone, 3rd, 5th, 7th, 9th and 11th together.\npub const POWER: [[f32; 21]; 13] = [\n{}];\n", power.iter().map(|p| format!("    {},\n", list(p))).collect::<String>());
+        s += &format!("/// Per Drive (0, 6 .. 60 dB) and harmonics drive: what each has in common with the diode side.\npub const SHARED: [[[f32; 6]; 13]; 11] = [\n{}];\n", shared.iter().map(|d| format!("    [\n{}    ],\n", d.iter().map(|h| format!("        {},\n", list(h))).collect::<String>())).collect::<String>());
+        std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/src/autogain_sliders.rs"), s).unwrap();
     }
 
     /// Writes src/autogain_odd.rs: cargo test --release --lib odd_table -- --ignored --nocapture

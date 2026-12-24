@@ -1330,6 +1330,8 @@ OSStatus WrapAsAUV2::RestoreState(CFPropertyListRef plist)
       Clap::StateMemento chunk;
       chunk.setData(pData, lLen);
       _plugin->_ext._state->load(_plugin->_plugin, chunk);
+      // SpaceKidLabs: the AU's own copy of the values, which is what the host reads (see PATCH.md).
+      setupParameters(_plugin->_plugin, _plugin->_ext._params);
     }
   }
   return noErr;

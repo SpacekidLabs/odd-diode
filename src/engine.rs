@@ -29,6 +29,12 @@ pub struct Controls {
     pub output: f32,
 }
 
+/// A broken sample (NaN, infinite or absurdly loud) from the plugin before this one, as silence: the
+/// DC block and the diodes would remember it and never sound again.
+pub fn sane(x: f32) -> f32 {
+    if x.abs() < 1e6 { x } else { 0. }
+}
+
 struct Channel {
     os: Oversampler,
     clip: Clipper,
@@ -116,6 +122,7 @@ impl Engine {
 
     /// One frame. `n` channels in use (1 or 2).
     pub fn process(&mut self, x: [f32; 2], n: usize, c: &Controls) -> [f32; 2] {
+        let x = x.map(sane);
         if self.trim_left > 0 {
             self.trim += self.trim_step;
             self.trim_left -= 1;
@@ -176,7 +183,7 @@ impl Engine {
             // DC block (bias and lopsided diodes both leave some).
             let b = wet - ch.dc_x + self.dc_r * ch.dc_y;
             ch.dc_x = wet;
-            ch.dc_y = if b.abs() < 1e-20 { 0. } else { b };
+            ch.dc_y = if b.abs() < 1e-20 || !b.is_finite() { 0. } else { b };
             let pre = ch.tone.run(b);
             let wet = pre * self.trim;
             let late = ch.dry[ch.pos];
@@ -231,6 +238,25 @@ mod tests {
         e.prepare(&c);
         let out: Vec<_> = (0..200).map(|t| e.process(if t == 10 { [0.5, -0.25] } else { [0., 0.] }, 2, &c)).collect();
         assert_eq!(out[10 + LATENCY], [0.5, -0.25]);
+    }
+
+    #[test]
+    fn a_broken_sample_does_not_silence_it() {
+        for kind in [D::Germanium, D::Hot, D::Open, D::Snap] {
+            for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX] {
+                let mut c = controls();
+                c.up.kind = kind;
+                let (mut hurt, mut well) = (Engine::new(48_000.), Engine::new(48_000.));
+                hurt.prepare(&c);
+                well.prepare(&c);
+                for t in 0..48_000 {
+                    let s = 0.5 * (std::f32::consts::TAU * 110. * t as f32 / 48_000.).sin();
+                    let a = hurt.process(if t == 9_000 { [bad, s] } else { [s, s] }, 2, &c);
+                    let b = well.process([if t == 9_000 { 0. } else { s }, s], 2, &c);
+                    assert_eq!(a, b, "{kind:?} {bad} at {t}");
+                }
+            }
+        }
     }
 
     #[test]

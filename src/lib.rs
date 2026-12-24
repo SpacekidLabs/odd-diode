@@ -13,6 +13,7 @@ use std::sync::{
 
 pub mod autogain;
 mod autogain_odd;
+mod autogain_sliders;
 pub mod diode;
 pub mod dsp;
 mod editor;
@@ -298,7 +299,7 @@ impl OddDiode {
     /// The auto-gain for the knobs as they are now.
     fn auto_gain(&self) -> f32 {
         let p = &self.params;
-        autogain::auto_gain(p.up.value().index(), p.down.value().index(), boosted(p.drive.value(), p.boost.value()), p.blend.value(), p.up_cap.value(), p.down_cap.value(), p.bias.value(), p.h_drive.value())
+        autogain::auto_gain(p.up.value().index(), p.down.value().index(), boosted(p.drive.value(), p.boost.value()), p.blend.value(), p.up_cap.value(), p.down_cap.value(), p.bias.value(), p.h_drive.value(), &p.harmonics().map(|h| h.value() / 100.))
     }
 }
 
@@ -323,6 +324,12 @@ impl Plugin for OddDiode {
 
     fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Box<dyn Editor>> {
         editor::create(self.params.clone(), self.shared.clone())
+    }
+
+    /// Projects and DAW presets from before BOOST (up to 0.1.1) don't mention it, and what isn't mentioned
+    /// stays as it is: loaded over a BOOST that is on, they would play 24 dB hotter than they were saved.
+    fn filter_state(state: &mut PluginState) {
+        state.params.entry("boost".into()).or_insert(nih_plug::wrapper::state::ParamValue::Bool(false));
     }
 
     fn initialize(&mut self, layout: &AudioIOLayout, buffer_config: &BufferConfig, context: &mut impl InitContext<Self>) -> bool {
@@ -362,14 +369,14 @@ impl Plugin for OddDiode {
             c.hot = self.boost > 0.;
             if k % 32 == 0 {
                 // Auto-gain (as MULTI's DIODE): from the knobs, glided over the next 32 samples.
-                self.engine.set_trim(autogain::auto_gain(up.index(), down.index(), drive, blend, up_cap, down_cap, bias, h_drive), 32);
+                self.engine.set_trim(autogain::auto_gain(up.index(), down.index(), drive, blend, up_cap, down_cap, bias, h_drive, &c.levels), 32);
             }
             if k % 32 == 0 {
                 self.engine.prepare(&c);
             }
             let mut x = [0f32; 2];
             for (i, s) in frame.iter_mut().enumerate().take(2) {
-                x[i] = *s;
+                x[i] = engine::sane(*s);
             }
             // `demo` only: a bass line in place of the input, for screenshots.
             #[cfg(feature = "demo")]
@@ -421,3 +428,19 @@ nih_export_vst3!(OddDiode);
 // AU through clap-wrapper; scripts/bundle-au.py makes the .component.
 #[cfg(target_os = "macos")]
 clap_wrapper::export_auv2!();
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_project_from_before_boost_loads_with_it_off() {
+        let load = |json: &str| {
+            let mut s: PluginState = serde_json::from_str(json).unwrap();
+            OddDiode::filter_state(&mut s);
+            serde_json::to_value(&s).unwrap()["params"]["boost"]["bool"].clone()
+        };
+        assert_eq!(load(r#"{"version":"0.1.1","params":{"up":{"i32":2}},"fields":{}}"#), false);
+        assert_eq!(load(r#"{"version":"0.1.1","params":{"boost":{"bool":true}},"fields":{}}"#), true);
+    }
+}
