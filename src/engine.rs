@@ -123,6 +123,7 @@ impl Engine {
         let os = self.ch[0].os.factor();
         let dt = 1. / (self.sr * os as f32);
         let chans = n.min(2);
+        let odd = c.up.kind.is_odd() || c.down.kind.is_odd();
         let mut outs = [[0f32; MAX_OS]; 2];
         if chans == 2 {
             // Both channels' solvers side by side (each exactly as alone).
@@ -132,7 +133,9 @@ impl Engine {
                 let s = [hi[0][j], hi[1][j]];
                 // Volts: full scale in at 0 dB drive is ±0.5 V, below every knee but germanium's.
                 let v = [s[0] * c.drive * 0.5 + c.bias, s[1] * c.drive * 0.5 + c.bias];
-                let d = if c.hot {
+                let d = if odd {
+                    [a.clip.process_odd(v[0], &c.up, &c.down, dt, c.drive), b.clip.process_odd(v[1], &c.up, &c.down, dt, c.drive)]
+                } else if c.hot {
                     [a.clip.process_hot(v[0], &c.up, &c.down, dt), b.clip.process_hot(v[1], &c.up, &c.down, dt)]
                 } else {
                     Clipper::process2([&mut a.clip, &mut b.clip], v, &c.up, &c.down, dt)
@@ -148,7 +151,13 @@ impl Engine {
             let hi = ch.os.up(x[0]);
             for (o, &s) in outs[0].iter_mut().zip(hi.iter()).take(os) {
                 let v = s * c.drive * 0.5 + c.bias;
-                let d = if c.hot { ch.clip.process_hot(v, &c.up, &c.down, dt) } else { ch.clip.process(v, &c.up, &c.down, dt) } * self.norm;
+                let d = if odd {
+                    ch.clip.process_odd(v, &c.up, &c.down, dt, c.drive)
+                } else if c.hot {
+                    ch.clip.process_hot(v, &c.up, &c.down, dt)
+                } else {
+                    ch.clip.process(v, &c.up, &c.down, dt)
+                } * self.norm;
                 let h = 0.5 * harmonics(s * c.h_drive, &c.levels);
                 *o = d * (1. - c.blend) + h * c.blend;
             }

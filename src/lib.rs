@@ -1,5 +1,5 @@
 //! ODD DIODE (VST3 / CLAP / AU): a diode clipper with its own diode on each side of the wave
-//! (silicon, germanium or LED), plus odd harmonics (3rd to 11th), blended. Stereo.
+//! (silicon, germanium, LED, hot, open or snap), plus odd harmonics (3rd to 11th), blended. Stereo.
 //! The sound comes from the 2026-12-16 ear test; the window from NAPKIN "ODD DIODE · mockups"
 //! round 3, E5 Soft: the top half of the window is the Up diode and the positive half of the
 //! wave, the bottom half the Down diode and the negative half, the harmonics on the zero line.
@@ -12,6 +12,7 @@ use std::sync::{
 };
 
 pub mod autogain;
+mod autogain_odd;
 pub mod diode;
 pub mod dsp;
 mod editor;
@@ -60,6 +61,13 @@ pub enum DiodeParam {
     Germanium,
     #[name = "LED"]
     Led,
+    // Added after 0.1.1, at the end: projects and presets keep a diode by its number.
+    #[name = "Hot"]
+    Hot,
+    #[name = "Open"]
+    Open,
+    #[name = "Snap"]
+    Snap,
 }
 
 #[derive(Enum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,19 +90,22 @@ impl QualityParam {
 }
 
 impl DiodeParam {
-    pub const ALL: [DiodeParam; 3] = [DiodeParam::Silicon, DiodeParam::Germanium, DiodeParam::Led];
+    pub const ALL: [DiodeParam; 6] = [DiodeParam::Silicon, DiodeParam::Germanium, DiodeParam::Led, DiodeParam::Hot, DiodeParam::Open, DiodeParam::Snap];
     pub fn kind(self) -> Kind {
         match self {
             DiodeParam::Silicon => Kind::Silicon,
             DiodeParam::Germanium => Kind::Germanium,
             DiodeParam::Led => Kind::Led,
+            DiodeParam::Hot => Kind::Hot,
+            DiodeParam::Open => Kind::Open,
+            DiodeParam::Snap => Kind::Snap,
         }
     }
     pub fn index(self) -> usize {
         self as usize
     }
     pub fn from_index(i: usize) -> Self {
-        Self::ALL[i.min(2)]
+        Self::ALL[i.min(Self::ALL.len() - 1)]
     }
 }
 

@@ -11,7 +11,7 @@ use std::path::PathBuf;
 pub struct Preset {
     #[serde(skip)]
     pub name: &'static str,
-    /// 0 silicon, 1 germanium, 2 LED.
+    /// 0 silicon, 1 germanium, 2 LED, 3 hot, 4 open, 5 snap.
     pub up: usize,
     pub down: usize,
     /// As the controls show them: dB, nF, %, Hz.
@@ -33,6 +33,9 @@ pub struct Preset {
 const S: usize = 0;
 const G: usize = 1;
 const L: usize = 2;
+const H: usize = 3;
+const O: usize = 4;
+const N: usize = 5;
 
 #[allow(clippy::too_many_arguments)]
 const fn q(name: &'static str, up: usize, down: usize, drive: f32, caps: (f32, f32), bias: f32, levels: [f32; 5], h_drive: f32, blend: f32, tone: f32) -> Preset {
@@ -50,6 +53,15 @@ pub const FACTORY: &[Preset] = &[
     q("Drum Crush", G, L, 28., (10., 68.), -30., [70., 50., 30., 20., 10.], 14., 25., 12_000.),
     q("Dark Bass", G, L, 22., (100., 100.), 10., [60., 40., 20., 0., 0.], 10., 20., 3_000.),
     q("Bell Tops", L, S, 16., (22., 22.), 0., [20., 40., 60., 80., 70.], 12., 50., 11_000.),
+    // With hot, open and snap, picked by ear on 2026-12-24 (NAPKIN "ODD DIODE · new presets").
+    q("Hot Drums", H, H, 30., (22., 22.), 0., [60., 40., 20., 0., 0.], 10., 0., 12_000.),
+    q("Wide Open", O, O, 30., (22., 22.), 0., [60., 40., 20., 0., 0.], 10., 0., 12_000.),
+    Preset { boost: true, output_db: -5., ..q("Snapback", G, N, 18.5, (22., 22.), 0., [60., 40., 20., 0., 0.], 10., 0., 12_000.) },
+    Preset { boost: true, ..q("Short Fuse", H, N, 18.5, (22., 22.), 0., [60., 40., 20., 0., 0.], 10., 0., 12_000.) },
+    q("Wasp", N, N, 30., (6., 6.), 0., [20., 50., 70., 60., 40.], 14., 30., 14_000.),
+    Preset { output_db: -4.5, ..q("Slow Burn", H, L, 26., (47., 22.), 20., [70., 40., 20., 0., 0.], 10., 20., 8_000.) },
+    q("Muffled", O, S, 22., (68., 68.), 0., [50., 30., 0., 0., 0.], 8., 10., 7_000.),
+    q("Worn Out", H, O, 34., (33., 47.), -20., [80., 60., 40., 20., 0.], 14., 25., 4_500.),
 ];
 
 /// What the controls say now, as a preset.
@@ -143,8 +155,8 @@ pub fn from_json(text: &str) -> Option<(String, Preset)> {
     let f: File = serde_json::from_str(text).ok()?;
     let p = f.preset;
     let ok = f.format == "odd-diode-preset"
-        && p.up < 3
-        && p.down < 3
+        && p.up < DiodeParam::ALL.len()
+        && p.down < DiodeParam::ALL.len()
         && [p.drive, p.up_cap, p.down_cap, p.bias, p.h_drive, p.blend, p.tone, p.mix, p.output_db].iter().chain(p.levels.iter()).all(|v| v.is_finite());
     ok.then_some((f.name, p))
 }
@@ -227,10 +239,11 @@ mod tests {
     use super::*;
     use crate::engine::Engine;
 
-    /// A preset's sound on a bass tone, sampled.
+    /// A preset's sound on a bass tone, sampled; with the auto-gain, as the plugin plays it.
     fn sound(p: &Preset) -> Vec<f32> {
         let mut e = Engine::new(48_000.);
         let c = controls(p);
+        e.set_trim(trim(p), 0);
         e.prepare(&c);
         let mut out = Vec::new();
         for t in 0..48_000 {
@@ -250,7 +263,11 @@ mod tests {
         let sounds: Vec<Vec<f32>> = FACTORY.iter().map(sound).collect();
         for (i, a) in sounds.iter().enumerate() {
             let rms = (a.iter().map(|v| v * v).sum::<f32>() / a.len() as f32).sqrt();
-            assert!(rms > 0.05 && rms < 0.7, "{} level {rms}", FACTORY[i].name);
+            println!("{:16} {:5.1} dB", FACTORY[i].name, 20. * rms.log10());
+            // A loud held note keeps hot diodes hot, so both sides choke: about -34 dB. Played notes and
+            // drums come out as loud as the other presets.
+            let least = if FACTORY[i].up == H && FACTORY[i].down == H { 0.01 } else { 0.05 };
+            assert!(rms > least && rms < 0.7, "{} level {rms}", FACTORY[i].name);
             for (j, b) in sounds.iter().enumerate().skip(i + 1) {
                 let diff: f32 = a.iter().zip(b).map(|(x, y)| (x - y).abs()).sum();
                 assert!(diff > 1., "{} and {} sound the same", FACTORY[i].name, FACTORY[j].name);
@@ -283,6 +300,19 @@ mod tests {
         assert_eq!(q, Preset { name: "", ..p.clone() });
         let on = Preset { boost: true, ..q };
         assert_eq!(from_json(&to_json("On", &on)).unwrap().1, on);
+    }
+
+    #[test]
+    fn every_diode_keeps_its_number() {
+        // Presets and projects hold these numbers: never reorder them.
+        let names = ["Silicon", "Germanium", "Led", "Hot", "Open", "Snap"];
+        for (i, d) in DiodeParam::ALL.iter().enumerate() {
+            assert_eq!((format!("{d:?}").as_str(), d.index(), DiodeParam::from_index(i)), (names[i], i, *d));
+            let p = Preset { up: i, down: 5 - i, ..FACTORY[0].clone() };
+            let (_, back) = from_json(&to_json("x", &p)).unwrap();
+            assert_eq!((back.up, back.down), (i, 5 - i));
+        }
+        assert!(from_json(&to_json("x", &Preset { up: 6, ..FACTORY[0].clone() })).is_none());
     }
 
     #[test]

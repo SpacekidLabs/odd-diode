@@ -30,7 +30,8 @@ fn main() {
         .collect();
     let mut all = 0xcbf29ce484222325u64;
     for quality in [Quality::Low, Quality::High] {
-        for (k, p) in FACTORY.iter().enumerate() {
+        // Silicon, germanium and LED only: these must never change.
+        for (k, p) in FACTORY.iter().enumerate().filter(|(_, p)| p.up < 3 && p.down < 3) {
             for chans in [2usize, 1] {
                 let mut e = Engine::new(sr);
                 e.set_quality(quality);

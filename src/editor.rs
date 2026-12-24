@@ -364,27 +364,23 @@ fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
 }
 
-/// The three diodes as chamfered tabs: SI | GE | LED.
+/// The six diodes as chamfered tabs in two rows: SI | GE | LED over HOT | OPEN | SNAP
+/// (NAPKIN "ODD DIODE · six diodes", 1).
 fn picker(ui: &mut Ui, at: At, y: f32, p: &EnumParam<DiodeParam>, setter: &ParamSetter, sheet: Sheet, side: &str) {
     let w = (292. - 12.) / 3.;
     for (i, d) in DiodeParam::ALL.iter().enumerate() {
-        let rect = at.r(24. + i as f32 * (w + 6.), y, w, 42.);
+        let rect = at.r(24. + (i % 3) as f32 * (w + 6.), y + (i / 3) as f32 * 40., w, 34.);
         let r = ui.interact(rect, Id::new(("pick", side, i)), Sense::click());
         let on = p.value() == *d;
         if on {
-            cham_fill(ui, rect, 7., sheet.ink);
+            cham_fill(ui, rect, 6., sheet.ink);
         } else {
             if r.hovered() {
-                cham_fill(ui, rect, 7., mix(sheet.paper, sheet.ink, 0.12));
+                cham_fill(ui, rect, 6., mix(sheet.paper, sheet.ink, 0.12));
             }
-            cham_stroke(ui, rect, 7., Stroke::new(1.5, sheet.ink));
+            cham_stroke(ui, rect, 6., Stroke::new(1.5, sheet.ink));
         }
-        let name = match d {
-            DiodeParam::Silicon => "SI",
-            DiodeParam::Germanium => "GE",
-            DiodeParam::Led => "LED",
-        };
-        ui.painter().text(rect.center(), Align2::CENTER_CENTER, name, bold(17.), if on { sheet.paper } else { sheet.quiet });
+        ui.painter().text(rect.center(), Align2::CENTER_CENTER, short(*d), bold(16.), if on { sheet.paper } else { sheet.quiet });
         if r.hovered() {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }
@@ -392,12 +388,27 @@ fn picker(ui: &mut Ui, at: At, y: f32, p: &EnumParam<DiodeParam>, setter: &Param
             DiodeParam::Silicon => "Silicon: clips at about 0.6 V, a firm knee",
             DiodeParam::Germanium => "Germanium: clips early (about 0.2 V), a soft knee",
             DiodeParam::Led => "LED: clips late (about 1.7 V): louder and more open",
+            DiodeParam::Hot => "Hot: a Schottky that heats up: loud hits choke, then it recovers",
+            DiodeParam::Open => "Open: a Schottky that is dull when quiet and opens up when loud",
+            DiodeParam::Snap => "Snap: a Zener that jumps up, then falls: thin and biting",
         };
         if r.on_hover_text(hint).clicked() {
             setter.begin_set_parameter(p);
             setter.set_parameter(p, *d);
             setter.end_set_parameter(p);
         }
+    }
+}
+
+/// A diode's name on its button and at its knee.
+fn short(d: DiodeParam) -> &'static str {
+    match d {
+        DiodeParam::Silicon => "SI",
+        DiodeParam::Germanium => "GE",
+        DiodeParam::Led => "LED",
+        DiodeParam::Hot => "HOT",
+        DiodeParam::Open => "OPEN",
+        DiodeParam::Snap => "SNAP",
     }
 }
 
@@ -418,15 +429,15 @@ fn show(ui: &mut Ui, setter: &ParamSetter, p: &OddDiodeParams, shared: &Shared, 
     wave(ui, at, shared, view, p);
 
     // ---- Up
-    spaced(ui, at.p(24., 88.), Align2::LEFT_CENTER, "/ UP · POSITIVE HALF", wide(12.), up.ink, 1.2);
-    picker(ui, at, 110., &p.up, setter, up, "up");
-    slider(ui, at, up, 188., "Cap", "upcap", &p.up_cap, format!("{:.0} nF", p.up_cap.value()), setter, "The capacitor on the top half: bigger is darker");
+    spaced(ui, at.p(24., 84.), Align2::LEFT_CENTER, "/ UP · POSITIVE HALF", wide(12.), up.ink, 1.2);
+    picker(ui, at, 100., &p.up, setter, up, "up");
+    slider(ui, at, up, 204., "Cap", "upcap", &p.up_cap, format!("{:.0} nF", p.up_cap.value()), setter, "The capacitor on the top half: bigger is darker");
 
     // ---- Down
-    spaced(ui, at.p(24., 464.), Align2::LEFT_CENTER, "// DOWN · NEGATIVE HALF", wide(12.), down.ink, 1.2);
-    picker(ui, at, 486., &p.down, setter, down, "down");
-    slider(ui, at, down, 564., "Bias", "bias", &p.bias, if p.bias.value().abs() < 0.5 { "0%".into() } else { signed(p.bias.value(), "%") }, setter, "Pushes the wave toward one diode: + into the Up diode, − into the Down diode");
-    slider(ui, at, down, 606., "Cap", "downcap", &p.down_cap, format!("{:.0} nF", p.down_cap.value()), setter, "The capacitor on the bottom half: bigger is darker");
+    spaced(ui, at.p(24., 460.), Align2::LEFT_CENTER, "// DOWN · NEGATIVE HALF", wide(12.), down.ink, 1.2);
+    picker(ui, at, 476., &p.down, setter, down, "down");
+    slider(ui, at, down, 577., "Bias", "bias", &p.bias, if p.bias.value().abs() < 0.5 { "0%".into() } else { signed(p.bias.value(), "%") }, setter, "Pushes the wave toward one diode: + into the Up diode, − into the Down diode");
+    slider(ui, at, down, 614., "Cap", "downcap", &p.down_cap, format!("{:.0} nF", p.down_cap.value()), setter, "The capacitor on the bottom half: bigger is darker");
 
     // ---- zero band, between two black rules
     painter.rect_filled(at.r(0., ZERO_TOP, LAYOUT_W, ZERO_BOT - ZERO_TOP), 0, band.paper);
@@ -665,15 +676,11 @@ fn wave(ui: &Ui, at: At, shared: &Shared, view: &mut View, p: &OddDiodeParams) {
                 x0 += 7.;
             }
             let kind = if side == 0 { p.up.value() } else { p.down.value() };
-            let name = match kind {
-                DiodeParam::Silicon => "SI KNEE",
-                DiodeParam::Germanium => "GE KNEE",
-                DiodeParam::Led => "LED KNEE",
-            };
+            let name = &format!("{} KNEE", short(kind));
             let ty = if side == 0 { ly - 12. } else { ly + 13. };
             let right = FRAME_X + FRAME_W - 12.;
             // A patch of the sheet behind the name, so the input's dashes don't run through it.
-            let wide = if name.len() > 7 { 78. } else { 68. };
+            let wide = 58. + 10. * short(kind).len().saturating_sub(1) as f32;
             ui.painter().rect_filled(at.r(right - wide, ty - 8., wide + 5., 16.), 0, paper);
             spaced(ui, at.p(right, ty), Align2::RIGHT_CENTER, name, bold(11.), ink, 2.);
         }
@@ -893,7 +900,7 @@ fn menu(ui: &mut Ui, width: f32, names: &[String], now: Option<usize>) -> Option
         };
         // A long list of the user's own presets scrolls instead of running off the window. (Both
         // heights: egui would otherwise keep the list as short as it was before presets were saved.)
-        ScrollArea::vertical().max_height(380.).min_scrolled_height(380.).show(ui, |ui| {
+        ScrollArea::vertical().max_height(480.).min_scrolled_height(480.).show(ui, |ui| {
             head(ui, "FACTORY");
             for (i, n) in names.iter().enumerate() {
                 if i == FACTORY.len() {
@@ -1020,8 +1027,9 @@ fn load(setter: &ParamSetter, p: &OddDiodeParams, view: &mut View, i: usize) {
 /// New diodes, drive, caps, bias, harmonics, blend and tone; BOOST, Mix and Output stay.
 fn random(setter: &ParamSetter, p: &OddDiodeParams, view: &mut View) {
     let r = &mut view.rng;
-    let up = (r.uniform() * 3.) as usize % 3;
-    let down = (r.uniform() * 3.) as usize % 3;
+    let kinds = DiodeParam::ALL.len();
+    let up = (r.uniform() * kinds as f32) as usize % kinds;
+    let down = (r.uniform() * kinds as f32) as usize % kinds;
     let caps = [r.range(6., 80.), r.range(6., 80.)];
     let bias = if r.chance(0.4) { r.range(-50., 50.) } else { 0. };
     let levels = [0; 5].map(|_| if r.chance(0.7) { r.range(10., 90.) } else { 0. });

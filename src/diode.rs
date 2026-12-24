@@ -3,6 +3,7 @@
 //! * `Clipper`: an RC low-pass into a pair of diodes to ground, solved per sample (backward
 //!   Euler + Newton). Each side of the wave has its own diode: silicon, germanium or LED, so
 //!   the top and the bottom clip at different places and with different knees.
+//!   Or one of three odd ones (2026-12-24) that change while they play: hot, open and snap.
 //! * `harmonics`: odd Chebyshev harmonics (3rd to 11th) added to a gently squashed copy.
 //!
 //! Both run oversampled, 4x (Low) or 8x (High): see `Oversampler`.
@@ -17,6 +18,10 @@ pub enum Kind {
     Silicon,
     Germanium,
     Led,
+    /// The odd ones, from the 2026-12-24 ear test: real Schottky and Zener quirks, far too strong.
+    Hot,
+    Open,
+    Snap,
 }
 
 impl Kind {
@@ -26,7 +31,29 @@ impl Kind {
             Kind::Silicon => (2.52e-9, 1.752),
             Kind::Germanium => (2.0e-6, 1.3),
             Kind::Led => (1.0e-18, 1.9),
+            // A small Schottky: 0.23 V, a sharper knee than germanium.
+            Kind::Hot | Kind::Open => (2.0e-7, 1.04),
+            // A Zener's knee (two 5.1 V back to back) scaled from 5.7 to 1.7 V, so it needs no more Drive than an LED.
+            Kind::Snap => (1.5e-38, 0.82),
         }
+    }
+
+    /// Changes while it plays: solved by `Clipper::process_odd`.
+    pub fn is_odd(self) -> bool {
+        matches!(self, Kind::Hot | Kind::Open | Kind::Snap)
+    }
+
+    /// `model` and `knee` for `process_odd`: ln(saturation current), emission coefficient times VT, knee.
+    fn exact(self) -> (f64, f64, f64) {
+        let (ln_is, n) = match self {
+            Kind::Silicon => (-19.799_006_9, 1.752),
+            Kind::Germanium => (-13.122_363_4, 1.3),
+            Kind::Led => (-41.446_531_7, 1.9),
+            Kind::Hot | Kind::Open => (-15.424_948_5, 1.04),
+            Kind::Snap => (-87.092_771_4, 0.82),
+        };
+        let nv = n * VT as f64;
+        (ln_is, nv, nv * (-6.907_755_3 - ln_is))
     }
 
     /// Roughly where it starts to conduct (volts at 1 mA).
@@ -44,19 +71,49 @@ pub struct Side {
     pub cap: f32,
 }
 
+#[derive(Default)]
 pub struct Clipper {
     v: f32,
+    /// Up's and Down's.
+    odd: [Odd; 2],
 }
 
-impl Default for Clipper {
-    fn default() -> Self {
-        Self { v: 0. }
-    }
+/// What one side's odd diode remembers.
+#[derive(Clone, Copy, Default)]
+struct Odd {
+    /// Hot: how warm it is, 0..1.
+    heat: f64,
+    /// Snap: how far it has fallen, 0..1.
+    snap: f64,
+    /// Open: the input's loudness (before Drive, volts).
+    loud: f64,
 }
+
+/// Hot: this much of the clipping voltage goes when it is warm (past 1 = it nearly shorts).
+const HEAT: f64 = 1.15;
+/// Seconds to warm up and to cool.
+const WARM: (f64, f64) = (0.012, 0.3);
+/// mA that warm it all the way.
+const WARM_MA: f64 = 1.;
+/// Open: its capacitor when quiet and when loud, times Cap.
+const SHUT: f64 = 400.;
+const WIDE: f64 = 0.05;
+/// ln(WIDE / SHUT).
+const SHUT_TO_WIDE: f32 = -8.987_197;
+/// The loudness that opens it all the way (volts before Drive: an input peak of about 0.25).
+const LOUD: f64 = 0.126_5;
+/// Seconds to open and to shut.
+const OPENING: (f64, f64) = (0.002, 0.09);
+/// Snap: this much of the clipping voltage goes when it falls.
+const FALL: f64 = 0.8;
+/// Seconds to fall and to get up again.
+const FALLING: (f64, f64) = (0.000_3, 0.000_02);
+/// mA that keep it down.
+const HOLD_MA: f64 = 0.015;
 
 impl Clipper {
     pub fn reset(&mut self) {
-        self.v = 0.;
+        *self = Self::default();
     }
 
     /// `vin` in volts, `dt` the (oversampled) sample time. Returns the voltage across the diodes.
@@ -113,6 +170,70 @@ impl Clipper {
             let step = (a * v + b * ((e - is) - (o - is_o)) - k) / (a + b * (e / nv + o / nv_o));
             v -= step;
             // Each step squares the error, so what is left after one this small is nothing.
+            if step.abs() < 1e-5 {
+                break;
+            }
+        }
+        self.v = if v.is_finite() { v * sign } else { 0. };
+        self.v
+    }
+
+    /// `process_hot` when either diode is one of the odd ones, whose clipping voltage or capacitor
+    /// moves with the sound. `drive` is the gain already in `vin`.
+    pub fn process_odd(&mut self, vin: f32, up: &Side, down: &Side, dt: f32, drive: f32) -> f32 {
+        let (vp, vin, dt, r, drive) = (self.v as f64, vin as f64, dt as f64, R as f64, drive as f64);
+        let to = |x: &mut f64, goal: f64, (rise, fall): (f64, f64)| *x += (dt / if goal > *x { rise } else { fall }).min(1.) * (goal - *x);
+        // How far each side's clipping voltage is down now, and the capacitor of the side the wave is on.
+        let mut low = [0f64; 2];
+        let mut c = if vp >= 0. { up.cap } else { down.cap } as f64;
+        for (k, side) in [up, down].into_iter().enumerate() {
+            let sign = if k == 0 { 1. } else { -1. };
+            let odd = &mut self.odd[k];
+            let knee = side.kind.exact().2;
+            // The current into this side's diode (mA), while it conducts.
+            let ma = |low: f64| if vp * sign > (knee - low) * 0.8 { ((vin - vp) * sign / r * 1e3).max(0.) } else { 0. };
+            match side.kind {
+                Kind::Hot => {
+                    let ma = ma(HEAT * odd.heat * knee);
+                    to(&mut odd.heat, (ma / WARM_MA).min(1.), WARM);
+                    low[k] = HEAT * odd.heat * knee;
+                }
+                Kind::Open => {
+                    to(&mut odd.loud, vin.abs() / drive.max(1e-3), OPENING);
+                    if (vp >= 0.) == (k == 0) {
+                        let open = (odd.loud / LOUD).min(1.) as f32;
+                        c *= SHUT * (open * SHUT_TO_WIDE).exp() as f64;
+                    }
+                }
+                Kind::Snap => {
+                    let on = ma(FALL * odd.snap * knee) > HOLD_MA;
+                    to(&mut odd.snap, if on { 1. } else { 0. }, FALLING);
+                    low[k] = FALL * odd.snap * knee;
+                }
+                _ => {}
+            }
+        }
+        // From here on as `process_hot`, in f32: the saturation currents stay inside the exponents,
+        // where the smallest is no trouble.
+        let (a, b) = ((1. + dt / (r * c)) as f32, (dt / c) as f32);
+        let k = (vp + dt * vin / (r * c)) as f32;
+        let (sign, on, off, low_on, low_off) = if k >= 0. { (1., up, down, low[0], low[1]) } else { (-1., down, up, low[1], low[0]) };
+        let k = k * sign;
+        let (ln_is, nv, _) = on.kind.exact();
+        let (ln_is_o, nv_o, _) = off.kind.exact();
+        let (l, l_o) = ((ln_is + low_on / nv) as f32, (ln_is_o + low_off / nv_o) as f32);
+        let (g, g_o) = ((1. / nv) as f32, (1. / nv_o) as f32);
+        // The other side's diode only leaks here: silicon, an LED or a cold Snap not even that.
+        let leaks = l_o > -18.;
+        let (is, is_o) = (l.exp(), if leaks { l_o.exp() } else { 0. });
+        // The diode alone taking all of the current, or the resistor alone.
+        let alone = if k > 0. { ((k / b + is).ln() - l) / g } else { 0. };
+        let mut v = (k / a).min(alone);
+        for _ in 0..24 {
+            let e = (v * g + l).exp();
+            let o = if leaks { (l_o - v * g_o).exp() } else { 0. };
+            let step = (a * v + b * ((e - is) - (o - is_o)) - k) / (a + b * (e * g + o * g_o));
+            v -= step;
             if step.abs() < 1e-5 {
                 break;
             }
@@ -343,6 +464,81 @@ mod tests {
         assert!(Kind::Germanium.knee() < Kind::Silicon.knee());
         assert!(Kind::Silicon.knee() < Kind::Led.knee());
         assert!((Kind::Silicon.knee() - 0.58).abs() < 0.05);
+    }
+
+    #[test]
+    fn exact_is_the_model() {
+        assert!((SHUT_TO_WIDE as f64 - (WIDE / SHUT).ln()).abs() < 1e-6);
+        for k in [Kind::Silicon, Kind::Germanium, Kind::Led, Kind::Hot, Kind::Open, Kind::Snap] {
+            let ((is, n), (ln_is, nv, knee)) = (k.model(), k.exact());
+            assert!((ln_is - (is as f64).ln()).abs() < 2e-5, "{k:?} {ln_is} {}", (is as f64).ln());
+            assert!((nv - (n * VT) as f64).abs() < 1e-7 && (knee - k.knee() as f64).abs() < 1e-5, "{k:?}");
+        }
+        assert!(Kind::Hot.knee() < Kind::Silicon.knee() && (Kind::Snap.knee() - Kind::Led.knee()).abs() < 0.02);
+    }
+
+    #[test]
+    fn odd_solver_agrees_with_hot_on_plain_diodes() {
+        let kinds = [Kind::Silicon, Kind::Germanium, Kind::Led];
+        let dt = 1. / 192_000.;
+        for (u, d) in kinds.iter().flat_map(|&u| kinds.map(|d| (u, d))) {
+            let (up, down) = (Side { kind: u, cap: 22e-9 }, Side { kind: d, cap: 47e-9 });
+            let (mut a, mut b) = (Clipper::default(), Clipper::default());
+            for t in 0..19_200 {
+                let x = 40. * (std::f32::consts::TAU * 110. * t as f32 * dt).sin();
+                let (p, q) = (a.process_hot(x, &up, &down, dt), b.process_odd(x, &up, &down, dt, 80.));
+                assert!((p - q).abs() < 2e-4, "{u:?} {d:?} at {t}: {p} vs {q}");
+            }
+        }
+    }
+
+    #[test]
+    fn odd_diodes_never_spike_and_go_quiet() {
+        let all = [Kind::Silicon, Kind::Germanium, Kind::Led, Kind::Hot, Kind::Open, Kind::Snap];
+        for (u, d) in all.iter().flat_map(|&u| all.map(|d| (u, d))).filter(|(u, d)| u.is_odd() || d.is_odd()) {
+            for (cu, cd) in [(22e-9, 22e-9), (150e-9, 1e-9), (1e-9, 1e-9)] {
+                for drive in [1f32, 31.6, 1000.] {
+                    let (up, down) = (Side { kind: u, cap: cu }, Side { kind: d, cap: cd });
+                    let mut c = Clipper::default();
+                    let mut seed = 1u32;
+                    let mut v = 0.;
+                    for t in 0..40_000 {
+                        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                        let x = if t < 20_000 { (seed >> 8) as f32 / 8_388_608. - 1. } else { 0. };
+                        v = c.process_odd(x * 0.5 * drive, &up, &down, 1. / 192_000., drive);
+                        assert!(v < u.knee() + 0.45 && v > -d.knee() - 0.45, "{u:?} {d:?} {cu} {cd} {drive}: {v}");
+                    }
+                    // Open shut on a big Cap lets go slowest.
+                    for _ in 0..192_000 {
+                        v = c.process_odd(0., &up, &down, 1. / 192_000., drive);
+                    }
+                    assert!(v.abs() < 1e-3, "{u:?} {d:?} {cu} {cd} {drive} still at {v}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn each_odd_diode_does_its_thing() {
+        let dt = 1. / 192_000.;
+        // Up's peak, or its last value, in a stretch of a tone.
+        let run = |kind: Kind, level: f32, hz: f32| -> Vec<f32> {
+            let (up, down) = (Side { kind, cap: 22e-9 }, Side { kind: Kind::Germanium, cap: 22e-9 });
+            let mut c = Clipper::default();
+            (0..96_000).map(|t| c.process_odd(level * 15.8 * (std::f32::consts::TAU * hz * t as f32 * dt).sin(), &up, &down, dt, 31.6)).collect()
+        };
+        let peak = |v: &[f32]| v.iter().fold(0f32, |a, &x| a.max(x));
+        // Hot chokes: later cycles are much lower than the first.
+        let hot = run(Kind::Hot, 0.8, 110.);
+        assert!(peak(&hot[48_000..]) < 0.5 * peak(&hot[..1_700]), "{} {}", peak(&hot[..1_700]), peak(&hot[48_000..]));
+        // Snap: a cycle peaks at the knee, then sits far below it.
+        let snap = run(Kind::Snap, 0.8, 110.);
+        let start = 47_127; // 27 cycles in
+        let cycle = &snap[start..start + 870];
+        assert!(peak(cycle) > 1.3 && cycle[436] < 0.5, "{} {}", peak(cycle), cycle[436]);
+        // Open: a quiet high tone (at 1/20) hardly comes through, a loud one clips.
+        let (loud, quiet) = (run(Kind::Open, 0.8, 2_000.), run(Kind::Open, 0.04, 2_000.));
+        assert!(peak(&loud[48_000..]) > 0.2 && peak(&quiet[48_000..]) < 0.05, "{} {}", peak(&loud[48_000..]), peak(&quiet[48_000..]));
     }
 
     #[test]

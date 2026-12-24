@@ -6,6 +6,8 @@
 //!   cargo test --release --lib autogain_table -- --ignored --nocapture
 //! It prints each table as it is now plus what is still off, ready to paste back.
 
+use crate::autogain_odd as odd;
+
 /// Drive steps the tables are measured at (dB).
 const DRIVE_STEP: f32 = 6.;
 /// Cap values measured (nF), on a log scale between.
@@ -47,6 +49,33 @@ pub const ALIKE: [[[f32; 11]; 3]; 3] = [
 /// low drive the harmonics side is mostly the input upside down (T3 is about -3u), so it cancels.
 pub const ALIKE_H: [f32; 13] = [-1.14, -1.11, -1.08, -0.88, -0.49, -0.16, 0.00, 0.14, 0.29, 0.38, 0.45, 0.48, 0.50];
 
+/// How many diodes the tables above know; the odd ones (hot, open, snap) have `autogain_odd`'s.
+const PLAIN: usize = 3;
+
+fn diode_row(up: usize, down: usize) -> &'static [f32; 11] {
+    if up < PLAIN && down < PLAIN { &DIODE[up][down] } else { &odd::DIODE[up][down] }
+}
+
+fn bias_row(up: usize, down: usize) -> &'static [[f32; 4]; 11] {
+    if up < PLAIN && down < PLAIN { &BIAS[up][down] } else { &odd::BIAS[up][down] }
+}
+
+fn alike_row(up: usize, down: usize) -> &'static [f32; 11] {
+    if up < PLAIN && down < PLAIN { &ALIKE[up][down] } else { &odd::ALIKE[up][down] }
+}
+
+fn alike_h_row(up: usize, down: usize) -> &'static [f32; 13] {
+    if up < PLAIN && down < PLAIN { &ALIKE_H } else { &odd::ALIKE_H[up][down] }
+}
+
+fn cap_up_row(up: usize) -> &'static [f32; 5] {
+    if up < PLAIN { &CAP_UP } else { &odd::CAP_UP[up - PLAIN] }
+}
+
+fn cap_down_row(down: usize) -> &'static [f32; 5] {
+    if down < PLAIN { &CAP_DOWN } else { &odd::CAP_DOWN[down - PLAIN] }
+}
+
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
@@ -76,15 +105,15 @@ fn bias_db(table: &[[f32; 4]; 11], d: f32, bias_pct: f32) -> f32 {
 /// The two sides' levels (dB) and how alike they are, for the knobs as they show.
 #[allow(clippy::too_many_arguments)]
 fn sides(up: usize, down: usize, drive_db: f32, up_cap: f32, down_cap: f32, bias_pct: f32, h_drive_db: f32) -> (f32, f32, f32) {
-    let (up, down) = (up.min(2), down.min(2));
+    let (up, down) = (up.min(5), down.min(5));
     let d = (drive_db / DRIVE_STEP).clamp(0., 10.);
     let di = (d.floor() as usize).min(9);
     let by_drive = |t: &[f32; 11]| lerp(t[di], t[di + 1], d - di as f32);
-    let diode = by_drive(&DIODE[up][down]) + bias_db(&BIAS[up][down], d, bias_pct) + cap_db(&CAP_UP, up_cap) + cap_db(&CAP_DOWN, down_cap);
+    let diode = by_drive(diode_row(up, down)) + bias_db(bias_row(up, down), d, bias_pct) + cap_db(cap_up_row(up), up_cap) + cap_db(cap_down_row(down), down_cap);
     let h = (h_drive_db / 2.).clamp(0., 12.);
     let hi = (h.floor() as usize).min(11);
     let harm = lerp(HARM[hi], HARM[hi + 1], h - hi as f32);
-    let alike = by_drive(&ALIKE[up][down]) + lerp(ALIKE_H[hi], ALIKE_H[hi + 1], h - hi as f32);
+    let alike = by_drive(alike_row(up, down)) + lerp(alike_h_row(up, down)[hi], alike_h_row(up, down)[hi + 1], h - hi as f32);
     (diode, harm, alike.clamp(-1., 1.))
 }
 
@@ -96,7 +125,7 @@ fn blended(diode: f32, harm: f32, alike: f32, blend: f32) -> f32 {
     10. * p.log10()
 }
 
-/// The auto-gain in dB for the knobs as they show (`up`/`down`: 0 silicon, 1 germanium, 2 LED).
+/// The auto-gain in dB for the knobs as they show (`up`/`down`: 0 silicon, 1 germanium, 2 LED, 3 hot, 4 open, 5 snap).
 #[allow(clippy::too_many_arguments)]
 pub fn auto_db(up: usize, down: usize, drive_db: f32, blend_pct: f32, up_cap: f32, down_cap: f32, bias_pct: f32, h_drive_db: f32) -> f32 {
     let (diode, harm, alike) = sides(up, down, drive_db, up_cap, down_cap, bias_pct, h_drive_db);
@@ -180,6 +209,156 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// `f` for every item, on all cores, in order.
+    fn each<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let n = std::thread::available_parallelism().map_or(4, |n| n.get().saturating_sub(2).max(1));
+        let mut out: Vec<(usize, R)> = std::thread::scope(|s| {
+            let work: Vec<_> = (0..n)
+                .map(|_| {
+                    s.spawn(|| {
+                        let mut mine = Vec::new();
+                        loop {
+                            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let Some(item) = items.get(i) else { return mine };
+                            mine.push((i, f(item)));
+                        }
+                    })
+                })
+                .collect();
+            work.into_iter().flat_map(|w| w.join().unwrap()).collect()
+        });
+        out.sort_by_key(|x| x.0);
+        out.into_iter().map(|x| x.1).collect()
+    }
+
+    /// Every up x down with an odd diode in it.
+    fn odd_pairs() -> Vec<(usize, usize)> {
+        (0..36).map(|i| (i / 6, i % 6)).filter(|&(u, d)| u >= PLAIN || d >= PLAIN).collect()
+    }
+
+    /// Hot chokes on a loud input and not on a quiet one, so no fixed gain is right for both: its
+    /// tables are set for the middle of these, against germanium at the same knobs.
+    const INPUTS: [f32; 3] = [1., 0.5, 0.25];
+    const HOT: usize = 3;
+
+    fn at_inputs(x: &[f32]) -> [Vec<f32>; 3] {
+        INPUTS.map(|g| x.iter().map(|v| v * g).collect())
+    }
+
+    /// How far a setting is from where its level should be (dB).
+    fn off(xs: &[Vec<f32>; 3], reference: f32, k: K) -> f32 {
+        if k.0 == HOT || k.1 == HOT {
+            let ge = K(1, 1, k.2, k.3, k.4, k.5, 0., k.7);
+            xs.iter().map(|x| level(x, k) - level(x, ge)).sum::<f32>() / 3.
+        } else {
+            level(&xs[0], k) - reference
+        }
+    }
+
+    #[test]
+    fn the_odd_diodes_stay_near_the_default_level() {
+        let xs = at_inputs(&drums_and_chord(48_000));
+        let reference = level(&xs[0], DEF);
+        let mut all = Vec::new();
+        for (up, down) in odd_pairs() {
+            for drive in [0., 9., 21., 33., 45., 57.] {
+                for blend in [0., 40., 100.] {
+                    all.push(K(up, down, drive, blend, 22., 22., 0., 12.));
+                }
+            }
+        }
+        for (K(up, down, drive, blend, ..), e) in all.iter().zip(each(&all, |&k| off(&xs, reference, k))) {
+            // Quiet harmonics sink faster than the diodes, so with Hot a blend strays more over the inputs
+            // (silicon, germanium and LED do too, measured this way).
+            let limit = if (*up == HOT || *down == HOT) && *blend > 0. { 4. } else { 2. };
+            assert!(e.abs() < limit, "up {up} down {down} drive {drive} blend {blend}: {e:+.1} dB");
+        }
+    }
+
+    /// Writes src/autogain_odd.rs: cargo test --release --lib odd_table -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn odd_table() {
+        let x = drums_and_chord(72_000);
+        let xs = at_inputs(&x);
+        // The level; with Hot, germanium's plus what Hot adds over the inputs (see INPUTS).
+        let raw = |k: K| {
+            if k.0 != HOT && k.1 != HOT {
+                return level_with(&x, k, false);
+            }
+            let ge = K(1, 1, k.2, k.3, 22., 22., 0., k.7);
+            let ge = xs.each_ref().map(|x| level_with(x, ge, false));
+            ge[0] + xs.iter().zip(ge).map(|(x, ge)| level_with(x, k, false) - ge).sum::<f32>() / 3.
+        };
+        let drive = |di: usize| di as f32 * DRIVE_STEP;
+        let pairs = odd_pairs();
+        let harm = HARM[6];
+        // How alike the two sides are, from their levels and their sum's (dB).
+        let rho = |l50: f32, a: f32, c: f32| {
+            let (a, c) = (0.5 * 10f32.powf(a / 20.), 0.5 * 10f32.powf(c / 20.));
+            (10f32.powf(l50 / 10.) - a * a - c * c) / (2. * a * c)
+        };
+        // Per pair: the diode side, how alike, bias, how alike by harmonics drive.
+        let rows = each(&pairs, |&(u, d)| {
+            let diode: Vec<f32> = (0..11).map(|di| raw(K(u, d, drive(di), 0., 22., 22., 0., 12.))).collect();
+            let alike: Vec<f32> = (0..11)
+                .map(|di| rho(raw(K(u, d, drive(di), 50., 22., 22., 0., 12.)), diode[di], harm).clamp(-1., 1.))
+                .collect();
+            // Between Drive 18 and 30, where the odd ones are at work.
+            let by_h: Vec<f32> = (0..13).map(|i| (3..6).map(|di| rho(raw(K(u, d, drive(di), 50., 22., 22., 0., i as f32 * 2.)), diode[di], HARM[i])).sum::<f32>() / 3.).collect();
+            let by_h: Vec<f32> = by_h.iter().map(|v| v - by_h[6]).collect();
+            let bias: Vec<[f32; 4]> = (0..11).map(|di| [-100f32, -50., 50., 100.].map(|b| raw(K(u, d, drive(di), 0., 22., 22., b, 12.)) - diode[di])).collect();
+            (diode, alike, bias, by_h)
+        });
+        let of = |u: usize, d: usize| pairs.iter().position(|&p| p == (u, d)).map(|i| &rows[i]);
+        let list = |v: &[f32]| format!("[{}]", v.iter().map(|v| format!("{v:.2}")).collect::<Vec<_>>().join(", "));
+        let table = |cell: &dyn Fn(usize, usize) -> String| (0..6).map(|u| format!("    [{}],\n", (0..6).map(|d| cell(u, d)).collect::<Vec<_>>().join(", "))).collect::<String>();
+        let mut s = String::from("//! `autogain`'s tables for pairs with an odd diode (3 hot, 4 open, 5 snap). Measured and written by\n//!   cargo test --release --lib odd_table -- --ignored --nocapture\n//! NONE: a pair of the first three, which `autogain` has itself.\n\nconst NONE: [f32; 11] = [0.; 11];\nconst NO_BIAS: [[f32; 4]; 11] = [[0.; 4]; 11];\nconst NO_H: [f32; 13] = [0.; 13];\n\n");
+        s += &format!("pub const DIODE: [[[f32; 11]; 6]; 6] = [\n{}];\n", table(&|u, d| of(u, d).map_or("NONE".into(), |r| list(&r.0))));
+        s += &format!("pub const ALIKE: [[[f32; 11]; 6]; 6] = [\n{}];\n", table(&|u, d| of(u, d).map_or("NONE".into(), |r| list(&r.1))));
+        s += &format!("pub const BIAS: [[[[f32; 4]; 11]; 6]; 6] = [\n{}];\n", table(&|u, d| of(u, d).map_or("NO_BIAS".into(), |r| format!("[{}]", r.2.iter().map(|b| list(b)).collect::<Vec<_>>().join(", ")))));
+        s += &format!("pub const ALIKE_H: [[[f32; 13]; 6]; 6] = [\n{}];\n", table(&|u, d| of(u, d).map_or("NO_H".into(), |r| list(&r.3))));
+        for up in [true, false] {
+            let caps: Vec<(usize, f32)> = (3..6).flat_map(|k| CAPS.map(|c| (k, c))).collect();
+            // Averaged over the other side's diodes.
+            let v = each(&caps, |&(k, c)| {
+                (0..6).map(|o| if up { raw(K(k, o, 18., 0., c, 22., 0., 12.)) - of(k, o).unwrap().0[3] } else { raw(K(o, k, 18., 0., 22., c, 0., 12.)) - of(o, k).unwrap().0[3] }).sum::<f32>() / 6.
+            });
+            s += &format!("/// {} Cap at `CAPS`, for hot, open and snap there.\npub const CAP_{}: [[f32; 5]; 3] = [{}];\n", if up { "Up's" } else { "Down's" }, if up { "UP" } else { "DOWN" }, v.chunks(5).map(list).collect::<Vec<_>>().join(", "));
+        }
+        std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/src/autogain_odd.rs"), s).unwrap();
+    }
+
+    /// How far the level strays over a spread of settings in between (after `odd_table`).
+    #[test]
+    #[ignore]
+    fn odd_spread() {
+        let xs = at_inputs(&drums_and_chord(48_000));
+        let reference = level(&xs[0], DEF);
+        let mut all = Vec::new();
+        for (up, down) in odd_pairs() {
+            for drive in [3., 15., 27., 33., 39., 45., 57.] {
+                for blend in [0., 25., 75., 100.] {
+                    for (cap, bias, h) in [(22., 0., 12.), (5., 60., 6.), (100., -35., 20.)] {
+                        all.push(K(up, down, drive, blend, cap, cap, bias, h));
+                    }
+                }
+            }
+        }
+        let mut old: Vec<f32> = each(&all.iter().filter(|k| k.0 == HOT && k.1 >= PLAIN).copied().collect::<Vec<_>>(), |&k| {
+            let k = K(k.1 - PLAIN, 2, k.2, k.3, k.4, k.5, k.6, k.7);
+            xs.iter().map(|x| level(x, k) - level(x, K(1, 1, k.2, k.3, k.4, k.5, 0., k.7))).sum::<f32>().abs() / 3.
+        });
+        old.sort_by(f32::total_cmp);
+        println!("// silicon, germanium, LED against LED by Hot's yardstick: median {:.1} dB, worst {:.1} dB", old[old.len() / 2], old[old.len() - 1]);
+        let e = each(&all, |&k| off(&xs, reference, k));
+        for (K(u, d, dr, b, c, _, bi, h), e) in all.iter().zip(&e).filter(|x| x.1.abs() > 2.5) {
+            println!("OFF {e:+5.1} dB  {u}/{d} drive {dr} blend {b} cap {c} bias {bi} h {h}");
+        }
+        println!("// {} settings: mean {:.2} dB off, worst {:.1} dB", e.len(), e.iter().map(|e| e.abs()).sum::<f32>() / e.len() as f32, e.iter().fold(0f32, |a, e| a.max(e.abs())));
     }
 
     #[test]
