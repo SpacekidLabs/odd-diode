@@ -513,7 +513,8 @@ fn ring(ui: &Ui, c: Pos2, rad: f32, width: f32, v: f32, hot: bool) {
     if v > 0.002 {
         painter.add(Shape::line(arc(a0, a1), Stroke::new(width, band.ink)));
     }
-    painter.line_segment([c, c + vec2(a1.cos(), a1.sin()) * rad], Stroke::new(width * if hot { 1.05 } else { 0.85 }, band.ink));
+    // Through the ring to its outer edge: ending at the ring's middle left a notch beside the lit end.
+    painter.line_segment([c, c + vec2(a1.cos(), a1.sin()) * (rad + width / 2. - 0.5)], Stroke::new(width * if hot { 1.05 } else { 0.85 }, band.ink));
 }
 
 /// BOOST: `BOOST_DB` more into the diodes, on top of Drive. Filled in ink while on.
@@ -541,6 +542,37 @@ fn boost(ui: &Ui, b: Rect, setter: &ParamSetter, p: &OddDiodeParams) {
         setter.set_parameter(&p.boost, !on);
         setter.end_set_parameter(&p.boost);
     }
+}
+
+/// The parts of a curve that rise off the zero line on this side, each starting and ending on it.
+fn humps(pts: &[(f32, f32)], sign: f32) -> Vec<Vec<(f32, f32)>> {
+    // Less than half a point tall counts as lying on the line.
+    const FLAT: f32 = 0.4 / HALF_H;
+    let mut all: Vec<Vec<(f32, f32)>> = Vec::new();
+    let mut up = false;
+    for (i, &(x, v)) in pts.iter().enumerate() {
+        let on = v * sign > FLAT;
+        if on != up && i > 0 {
+            // Where the curve crosses zero between the two points, or the flat point itself.
+            let (x0, v0) = pts[i - 1];
+            let (out, flat) = if on { ((x, v), (x0, v0)) } else { ((x0, v0), (x, v)) };
+            let cross = if flat.1 * sign >= 0. { flat.0 } else { out.0 + (flat.0 - out.0) * out.1 / (out.1 - flat.1) };
+            if on {
+                all.push(vec![(cross, 0.)]);
+            } else if let Some(h) = all.last_mut() {
+                h.push((cross, 0.));
+            }
+        } else if on && i == 0 {
+            all.push(Vec::new());
+        }
+        if on {
+            if let Some(h) = all.last_mut() {
+                h.push((x, v));
+            }
+        }
+        up = on;
+    }
+    all
 }
 
 /// The live wave as engraving: its positive half on the Up sheet, its negative half on the Down
@@ -576,7 +608,8 @@ fn wave(ui: &Ui, at: At, shared: &Shared, view: &mut View, p: &OddDiodeParams) {
         let zero = at.p(0., base).y;
         let mut gy = zero;
         loop {
-            if gy >= frame.top() && gy <= frame.bottom() {
+            // None on the zero line itself: that is the middle band's edge.
+            if gy != zero && gy >= frame.top() && gy <= frame.bottom() {
                 let l = frame.left() + (cut_top - (gy - frame.top())).max(0.);
                 let r = frame.right() - (gy - (frame.bottom() - cut_bottom)).max(0.);
                 ui.painter().line_segment([pos2(l, gy), pos2(r, gy)], grid);
@@ -604,19 +637,21 @@ fn wave(ui: &Ui, at: At, shared: &Shared, view: &mut View, p: &OddDiodeParams) {
                 (x(i), out[i])
             })
             .collect();
+        // Only where it leaves the zero line, so nothing is drawn along the middle band's edge.
+        let humps = humps(&pts, sign);
         const N: usize = 18;
-        for j in 1..N {
+        for j in 1..=N {
             let k = j as f32 / N as f32;
-            let line: Vec<Pos2> = pts.iter().map(|&(px, v)| at.p(px, y(v, k))).collect();
-            inside.add(Shape::line(line, Stroke::new(1.1, mix(paper, ink, 0.35 + 0.5 * k))));
+            let stroke = if j == N { Stroke::new(2.6, ink) } else { Stroke::new(1.1, mix(paper, ink, 0.35 + 0.5 * k)) };
+            for hump in &humps {
+                inside.add(Shape::line(hump.iter().map(|&(px, v)| at.p(px, y(v, k))).collect(), stroke));
+            }
         }
-        let line: Vec<Pos2> = pts.iter().map(|&(px, v)| at.p(px, y(v, 1.))).collect();
-        inside.add(Shape::line(line, Stroke::new(2.6, ink)));
         // The input, dashed.
-        let dashed: Vec<Pos2> = (start..start + len).step_by(step).map(|i| at.p(x(i), y(inp[i], 1.))).collect();
-        for seg in dashed.chunks(4).step_by(2) {
-            if seg.len() > 1 {
-                inside.add(Shape::line(seg.to_vec(), Stroke::new(1.3, mix(paper, ink, 0.45))));
+        let input: Vec<(f32, f32)> = (start..start + len).step_by(step).map(|i| (x(i), inp[i])).collect();
+        for hump in self::humps(&input, sign) {
+            for seg in hump.chunks(4).step_by(2).filter(|seg| seg.len() > 1) {
+                inside.add(Shape::line(seg.iter().map(|&(px, v)| at.p(px, y(v, 1.))).collect(), Stroke::new(1.3, mix(paper, ink, 0.45))));
             }
         }
         // Where this side reaches now (falls slowly): the knee line. Nothing clips while
@@ -642,9 +677,6 @@ fn wave(ui: &Ui, at: At, shared: &Shared, view: &mut View, p: &OddDiodeParams) {
             ui.painter().rect_filled(at.r(right - wide, ty - 8., wide + 5., 16.), 0, paper);
             spaced(ui, at.p(right, ty), Align2::RIGHT_CENTER, name, bold(11.), ink, 2.);
         }
-    }
-    if quiet {
-        spaced(ui, at.p(FRAME_X + FRAME_W / 2., ZERO_TOP - FRAME_H / 2.), Align2::CENTER_CENTER, "PLAY SOMETHING", bold(12.), INK_DIM, 2.);
     }
 }
 
@@ -1071,4 +1103,19 @@ fn resize_corner(ctx: &Context, state: &EguiState) {
             painter.line_segment([corner.max - vec2(d + 3., 3.), corner.max - vec2(3., d + 3.)], Stroke::new(1.2, color));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn humps_leave_the_zero_line_empty() {
+        let line = |v: &[f32]| v.iter().enumerate().map(|(i, &v)| (i as f32, v)).collect::<Vec<_>>();
+        assert!(humps(&line(&[0.; 20]), 1.).is_empty());
+        assert!(humps(&line(&[1e-4, -1e-4, 1e-4]), 1.).is_empty());
+        let wave = line(&[0.5, 0.5, -0.5, -0.5, 0., 0., 0.5, 0.]);
+        assert_eq!(humps(&wave, 1.), [vec![(0., 0.5), (1., 0.5), (1.5, 0.)], vec![(5., 0.), (6., 0.5), (7., 0.)]]);
+        assert_eq!(humps(&wave, -1.), [vec![(1.5, 0.), (2., -0.5), (3., -0.5), (4., 0.)]]);
+    }
 }
