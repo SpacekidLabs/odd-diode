@@ -368,23 +368,23 @@ fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
 fn picker(ui: &mut Ui, at: At, y: f32, p: &EnumParam<DiodeParam>, setter: &ParamSetter, sheet: Sheet, side: &str) {
     let w = (292. - 12.) / 3.;
     for (i, d) in DiodeParam::ALL.iter().enumerate() {
-        let rect = at.r(24. + i as f32 * (w + 6.), y, w, 56.);
+        let rect = at.r(24. + i as f32 * (w + 6.), y, w, 42.);
         let r = ui.interact(rect, Id::new(("pick", side, i)), Sense::click());
         let on = p.value() == *d;
         if on {
-            cham_fill(ui, rect, 9., sheet.ink);
+            cham_fill(ui, rect, 7., sheet.ink);
         } else {
             if r.hovered() {
-                cham_fill(ui, rect, 9., mix(sheet.paper, sheet.ink, 0.12));
+                cham_fill(ui, rect, 7., mix(sheet.paper, sheet.ink, 0.12));
             }
-            cham_stroke(ui, rect, 9., Stroke::new(1.5, sheet.ink));
+            cham_stroke(ui, rect, 7., Stroke::new(1.5, sheet.ink));
         }
         let name = match d {
             DiodeParam::Silicon => "SI",
             DiodeParam::Germanium => "GE",
             DiodeParam::Led => "LED",
         };
-        ui.painter().text(rect.center(), Align2::CENTER_CENTER, name, bold(21.), if on { sheet.paper } else { sheet.quiet });
+        ui.painter().text(rect.center(), Align2::CENTER_CENTER, name, bold(17.), if on { sheet.paper } else { sheet.quiet });
         if r.hovered() {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }
@@ -419,14 +419,14 @@ fn show(ui: &mut Ui, setter: &ParamSetter, p: &OddDiodeParams, shared: &Shared, 
 
     // ---- Up
     spaced(ui, at.p(24., 88.), Align2::LEFT_CENTER, "/ UP · POSITIVE HALF", wide(12.), up.ink, 1.2);
-    picker(ui, at, 108., &p.up, setter, up, "up");
-    slider(ui, at, up, 194., "Cap", "upcap", &p.up_cap, format!("{:.0} nF", p.up_cap.value()), setter, "The capacitor on the top half: bigger is darker");
+    picker(ui, at, 110., &p.up, setter, up, "up");
+    slider(ui, at, up, 188., "Cap", "upcap", &p.up_cap, format!("{:.0} nF", p.up_cap.value()), setter, "The capacitor on the top half: bigger is darker");
 
     // ---- Down
     spaced(ui, at.p(24., 464.), Align2::LEFT_CENTER, "// DOWN · NEGATIVE HALF", wide(12.), down.ink, 1.2);
-    picker(ui, at, 484., &p.down, setter, down, "down");
-    slider(ui, at, down, 570., "Bias", "bias", &p.bias, if p.bias.value().abs() < 0.5 { "0%".into() } else { signed(p.bias.value(), "%") }, setter, "Pushes the wave toward one diode: + into the Up diode, − into the Down diode");
-    slider(ui, at, down, 610., "Cap", "downcap", &p.down_cap, format!("{:.0} nF", p.down_cap.value()), setter, "The capacitor on the bottom half: bigger is darker");
+    picker(ui, at, 486., &p.down, setter, down, "down");
+    slider(ui, at, down, 564., "Bias", "bias", &p.bias, if p.bias.value().abs() < 0.5 { "0%".into() } else { signed(p.bias.value(), "%") }, setter, "Pushes the wave toward one diode: + into the Up diode, − into the Down diode");
+    slider(ui, at, down, 606., "Cap", "downcap", &p.down_cap, format!("{:.0} nF", p.down_cap.value()), setter, "The capacitor on the bottom half: bigger is darker");
 
     // ---- zero band, between two black rules
     painter.rect_filled(at.r(0., ZERO_TOP, LAYOUT_W, ZERO_BOT - ZERO_TOP), 0, band.paper);
