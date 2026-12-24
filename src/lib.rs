@@ -14,6 +14,7 @@ use std::sync::{
 pub mod autogain;
 mod autogain_odd;
 mod autogain_sliders;
+mod switch;
 pub mod diode;
 pub mod dsp;
 mod editor;
@@ -23,7 +24,8 @@ mod settings;
 mod update_check;
 
 use diode::{Kind, Quality, Side, LATENCY};
-use engine::{Controls, Engine};
+use engine::Controls;
+use switch::Switch;
 
 fn percent(name: &str, default: f32) -> FloatParam {
     FloatParam::new(name, default, FloatRange::Linear { min: 0., max: 100. })
@@ -54,8 +56,9 @@ fn cap(name: &str) -> FloatParam {
         .with_unit(" nF")
 }
 
-#[derive(Enum, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Enum, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DiodeParam {
+    #[default]
     #[name = "Silicon"]
     Silicon,
     #[name = "Germanium"]
@@ -71,9 +74,10 @@ pub enum DiodeParam {
     Snap,
 }
 
-#[derive(Enum, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Enum, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum QualityParam {
     /// 4x oversampling.
+    #[default]
     #[name = "Low"]
     Low,
     /// 8x oversampling: less aliasing on high notes, about twice the CPU.
@@ -261,7 +265,12 @@ impl Shared {
 pub struct OddDiode {
     params: Arc<OddDiodeParams>,
     shared: Arc<Shared>,
-    engine: Engine,
+    switch: Switch,
+    /// The sound that plays: these change only through `switch`, never in the middle of a wave.
+    playing: Playing,
+    /// Where the knobs were at the last block, and whether they have jumped to another sound since.
+    knobs: [f32; 13],
+    jumped: bool,
     channels: usize,
     /// The input delayed by the latency: the window's in line, and the dry sound for bypass.
     late: [[f32; 2]; LATENCY],
@@ -269,9 +278,6 @@ pub struct OddDiode {
     /// How far bypass has faded in (0..1), and the step per sample (20 ms).
     bypassed: f32,
     fade: f32,
-    /// How much of BOOST is in now (dB), and the step per sample (30 ms, as Drive glides).
-    boost: f32,
-    boost_step: f32,
     #[cfg(feature = "demo")]
     demo_t: u64,
 }
@@ -281,21 +287,64 @@ impl Default for OddDiode {
         Self {
             params: Arc::new(OddDiodeParams::default()),
             shared: Arc::new(Shared::default()),
-            engine: Engine::new(48_000.),
+            switch: Switch::new(48_000.),
+            playing: Playing::default(),
+            knobs: [0.; 13],
+            jumped: false,
             channels: 2,
             late: [[0.; 2]; LATENCY],
             late_pos: 0,
             bypassed: 0.,
             fade: 1. / (0.02 * 48_000.),
-            boost: 0.,
-            boost_step: BOOST_DB / (0.03 * 48_000.),
             #[cfg(feature = "demo")]
             demo_t: 0,
         }
     }
 }
 
+/// What can't glide.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Playing {
+    up: DiodeParam,
+    down: DiodeParam,
+    boost: bool,
+    quality: QualityParam,
+}
+
 impl OddDiode {
+    fn wanted(&self) -> Playing {
+        let p = &self.params;
+        Playing { up: p.up.value(), down: p.down.value(), boost: p.boost.value(), quality: p.quality.value() }
+    }
+
+    fn floats(&self) -> [&FloatParam; 13] {
+        let p = &self.params;
+        [&p.drive, &p.up_cap, &p.down_cap, &p.bias, &p.h3, &p.h5, &p.h7, &p.h9, &p.h11, &p.h_drive, &p.blend, &p.tone, &p.mix]
+    }
+
+    /// Whether the sound is suddenly another one: a diode, BOOST or HQ changed, or the knobs moved
+    /// further since the last block than a hand turns one (a preset). Otherwise the knobs glide.
+    fn jump(&mut self) -> bool {
+        let now = self.floats().map(|p| p.unmodulated_normalized_value());
+        let (mut far, mut moved) = (0., 0);
+        for (a, b) in now.iter().zip(&self.knobs) {
+            far += (a - b).abs();
+            moved += (a != b) as usize;
+        }
+        self.knobs = now;
+        self.wanted() != self.playing || far > 0.15 || (moved >= 3 && far > 0.06)
+    }
+
+    /// The knobs as they are, at once.
+    fn arrive(&mut self) {
+        for p in self.floats().into_iter().chain([&self.params.output]) {
+            p.smoothed.reset(p.value());
+        }
+        self.playing = self.wanted();
+        self.knobs = self.floats().map(|p| p.unmodulated_normalized_value());
+        self.jumped = false;
+    }
+
     /// The auto-gain for the knobs as they are now.
     fn auto_gain(&self) -> f32 {
         let p = &self.params;
@@ -334,45 +383,53 @@ impl Plugin for OddDiode {
 
     fn initialize(&mut self, layout: &AudioIOLayout, buffer_config: &BufferConfig, context: &mut impl InitContext<Self>) -> bool {
         self.channels = layout.main_output_channels.map(|c| c.get() as usize).unwrap_or(2).min(2);
-        self.engine = Engine::new(buffer_config.sample_rate);
-        self.engine.set_trim(self.auto_gain(), 0);
+        self.switch = Switch::new(buffer_config.sample_rate);
+        self.arrive();
+        self.switch.engine.set_quality(self.playing.quality.quality());
+        self.switch.engine.set_trim(self.auto_gain(), 0);
         self.fade = 1. / (0.02 * buffer_config.sample_rate);
         self.bypassed = if self.params.bypass.value() { 1. } else { 0. };
-        self.boost = boosted(0., self.params.boost.value());
-        self.boost_step = BOOST_DB / (0.03 * buffer_config.sample_rate);
         context.set_latency_samples(LATENCY as u32);
         true
     }
 
     fn reset(&mut self) {
-        self.engine.reset();
+        self.switch.reset();
+        self.arrive();
+        self.switch.engine.set_quality(self.playing.quality.quality());
         self.late = [[0.; 2]; LATENCY];
-        self.boost = boosted(0., self.params.boost.value());
-        self.engine.set_trim(self.auto_gain(), 0);
+        self.switch.engine.set_trim(self.auto_gain(), 0);
     }
 
     fn process(&mut self, buffer: &mut Buffer, _aux: &mut AuxiliaryBuffers, _context: &mut impl ProcessContext<Self>) -> ProcessStatus {
-        let p = &self.params;
+        self.jumped |= self.jump();
+        let params = self.params.clone();
+        let p = &params;
         let n = self.channels;
-        let (up, down) = (p.up.value(), p.down.value());
-        self.engine.set_quality(p.quality.value().quality());
         let bypass = if p.bypass.value() { 1. } else { 0. };
-        let boost = boosted(0., p.boost.value());
         for (k, mut frame) in buffer.iter_samples().enumerate() {
+            // A jump while the last one still fades waits for it, and the sound stays as it is.
+            let new = self.jumped && !self.switch.busy();
+            if new {
+                self.arrive();
+                self.switch.begin(self.playing.quality.quality());
+            }
             let levels = p.harmonics().map(|h| h.smoothed.next());
             let (drive, up_cap, down_cap, bias, h_drive, blend) =
                 (p.drive.smoothed.next(), p.up_cap.smoothed.next(), p.down_cap.smoothed.next(), p.bias.smoothed.next(), p.h_drive.smoothed.next(), p.blend.smoothed.next());
-            // BOOST glides in and out on top of Drive.
-            self.boost += (boost - self.boost).clamp(-self.boost_step, self.boost_step);
-            let drive = drive + self.boost;
+            let Playing { up, down, boost, .. } = self.playing;
+            let drive = boosted(drive, boost);
             let mut c = controls(up, down, drive, up_cap, down_cap, bias, levels, h_drive, blend, p.tone.smoothed.next(), p.mix.smoothed.next(), p.output.smoothed.next());
-            c.hot = self.boost > 0.;
-            if k % 32 == 0 {
+            c.hot = boost;
+            if self.jumped {
+                c = self.switch.last;
+            } else if new || k % 32 == 0 {
                 // Auto-gain (as MULTI's DIODE): from the knobs, glided over the next 32 samples.
-                self.engine.set_trim(autogain::auto_gain(up.index(), down.index(), drive, blend, up_cap, down_cap, bias, h_drive, &c.levels), 32);
-            }
-            if k % 32 == 0 {
-                self.engine.prepare(&c);
+                self.switch.engine.set_trim(autogain::auto_gain(up.index(), down.index(), drive, blend, up_cap, down_cap, bias, h_drive, &c.levels), if new { 0 } else { 32 });
+                self.switch.engine.prepare(&c);
+                if new {
+                    self.switch.engine.rest(&c);
+                }
             }
             let mut x = [0f32; 2];
             for (i, s) in frame.iter_mut().enumerate().take(2) {
@@ -387,7 +444,7 @@ impl Plugin for OddDiode {
                 let v = 0.6 * (std::f32::consts::TAU * f * tt).sin() + 0.15 * (std::f32::consts::TAU * 2. * f * tt).sin();
                 x = [v, v];
             }
-            let fx = self.engine.process(x, n, &c);
+            let fx = self.switch.process(x, n, &c);
             let late = self.late[self.late_pos];
             self.late[self.late_pos] = x;
             self.late_pos = (self.late_pos + 1) % LATENCY;
@@ -396,7 +453,7 @@ impl Plugin for OddDiode {
             let b = self.bypassed;
             let y = [fx[0] * (1. - b) + late[0] * b, fx[1] * (1. - b) + late[1] * b];
             // The wave is drawn before the auto-gain: how hard the diodes clip, not how loud it is.
-            let shown = self.engine.shown[0] * (1. - b) + late[0] * b;
+            let shown = self.switch.shown * (1. - b) + late[0] * b;
             for (i, s) in frame.iter_mut().enumerate().take(2) {
                 *s = y[i];
             }

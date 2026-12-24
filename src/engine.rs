@@ -35,6 +35,7 @@ pub fn sane(x: f32) -> f32 {
     if x.abs() < 1e6 { x } else { 0. }
 }
 
+#[derive(Clone)]
 struct Channel {
     os: Oversampler,
     clip: Clipper,
@@ -60,6 +61,7 @@ impl Channel {
     }
 }
 
+#[derive(Clone)]
 pub struct Engine {
     sr: f32,
     ch: [Channel; 2],
@@ -85,6 +87,34 @@ impl Engine {
     pub fn reset(&mut self) {
         for c in &mut self.ch {
             c.reset();
+        }
+    }
+
+    /// While a new sound settles (see `switch`) the DC block finds its level fast (200 Hz, not 10) and
+    /// Hot its warmth.
+    pub fn settle(&mut self, on: bool) {
+        self.dc_r = 1. - std::f32::consts::TAU * if on { 200. } else { 10. } / self.sr;
+        for ch in &mut self.ch {
+            ch.clip.quick = on;
+        }
+    }
+
+    /// The diodes at rest for these controls, with only the bias in: an Open one's capacitor would
+    /// take longer to charge than a new sound has to settle.
+    pub fn rest(&mut self, c: &Controls) {
+        let small = |s: &Side| Side { kind: s.kind, cap: s.cap * 1e-6 };
+        let (up, down, dt) = (small(&c.up), small(&c.down), 1. / (self.sr * 8.));
+        self.prepare(c);
+        for ch in &mut self.ch {
+            let quick = ch.clip.quick;
+            ch.clip.reset();
+            ch.clip.quick = quick;
+            let mut v = 0.;
+            for _ in 0..8 {
+                v = ch.clip.process_odd(c.bias, &up, &down, dt, c.drive);
+            }
+            ch.dc_x = v * self.norm * (1. - c.blend);
+            ch.dc_y = 0.;
         }
     }
 

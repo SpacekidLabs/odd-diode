@@ -71,11 +71,14 @@ pub struct Side {
     pub cap: f32,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Clipper {
     v: f32,
     /// Up's and Down's.
     odd: [Odd; 2],
+    /// A new sound is settling, unheard (see `switch`): Hot warms and cools ten times as fast, so it
+    /// comes in as warm as the music has it by then.
+    pub quick: bool,
 }
 
 /// What one side's odd diode remembers.
@@ -195,7 +198,7 @@ impl Clipper {
             match side.kind {
                 Kind::Hot => {
                     let ma = ma(HEAT * odd.heat * knee);
-                    to(&mut odd.heat, (ma / WARM_MA).min(1.), WARM);
+                    to(&mut odd.heat, (ma / WARM_MA).min(1.), if self.quick { (WARM.0 / 10., WARM.1 / 10.) } else { WARM });
                     low[k] = HEAT * odd.heat * knee;
                 }
                 Kind::Open => {
@@ -334,6 +337,7 @@ impl Quality {
     }
 }
 
+#[derive(Clone)]
 pub struct Oversampler {
     os: usize,
     taps: usize,
