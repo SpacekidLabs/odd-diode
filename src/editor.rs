@@ -116,6 +116,18 @@ const FRAME_H: f32 = 184.;
 const HEAD_MID: f32 = 30.;
 const HEAD_FOOT: f32 = 45.;
 
+/// The nearest edge of a whole pixel.
+fn on_pixel(ui: &Ui, v: f32) -> f32 {
+    let k = ui.ctx().pixels_per_point();
+    (v * k).round() / k
+}
+
+/// The window's black rules are 2 points; this is that in whole pixels.
+fn line_width(ui: &Ui) -> f32 {
+    let k = ui.ctx().pixels_per_point();
+    (2. * k).round().max(1.) / k
+}
+
 /// `text`, cut with an ellipsis so it fits `width`.
 fn fit(ui: &Ui, text: &str, font: FontId, width: f32) -> String {
     let w = |t: &str| ui.painter().layout_no_wrap(t.to_string(), font.clone(), INK).size().x;
@@ -443,7 +455,9 @@ fn show(ui: &mut Ui, setter: &ParamSetter, p: &OddDiodeParams, shared: &Shared, 
     painter.rect_filled(at.r(0., ZERO_TOP, LAYOUT_W, ZERO_BOT - ZERO_TOP), 0, band.paper);
     painter.rect_filled(at.r(0., ZERO_TOP, LAYOUT_W, 2.), 0, INK);
     painter.rect_filled(at.r(0., ZERO_BOT - 2., LAYOUT_W, 2.), 0, INK);
-    painter.rect_filled(at.r(342., ZERO_TOP, 2., ZERO_BOT - ZERO_TOP), 0, INK);
+    // One line with the left edge of the wave frames above and below.
+    let (left, w) = (on_pixel(ui, at.p(FRAME_X, 0.).x), line_width(ui));
+    painter.rect_filled(Rect::from_min_max(pos2(left, at.p(0., ZERO_TOP).y), pos2(left + w, at.p(0., ZERO_BOT).y)), 0, INK);
     let mid = (ZERO_TOP + ZERO_BOT) / 2.;
 
     // Drive, for both halves: drag anywhere in its box but on BOOST.
@@ -604,13 +618,18 @@ fn wave(ui: &Ui, at: At, shared: &Shared, view: &mut View, p: &OddDiodeParams) {
     for (side, Sheet { paper, ink, .. }, base, sign) in [(0, look().up, ZERO_TOP, 1f32), (1, look().down, ZERO_BOT, -1f32)] {
         let frame = at.r(FRAME_X, if side == 0 { base - FRAME_H } else { base }, FRAME_W, FRAME_H);
         let inside = ui.painter().with_clip_rect(frame);
+        // On whole pixels, so its left edge and the middle band's are one line at every window size.
+        let w = line_width(ui);
+        let snap = |p: Pos2| pos2(on_pixel(ui, p.x), on_pixel(ui, p.y));
+        let f = Rect::from_min_max(snap(frame.min), snap(frame.max)).shrink(w / 2.);
         // Grid every 32 points from the zero line. Only the outer corner is cut (top left on Up,
         // bottom right on Down), so the wave always has a whole zero line to stand on.
         let c = 22.;
         let (cut_top, cut_bottom) = if side == 0 { (c, 0.) } else { (0., c) };
         let grid = Stroke::new(1., mix(paper, ink, 0.2));
-        let mut gx = frame.left();
-        while gx <= frame.right() {
+        // None on the frame's own left and right edges.
+        let mut gx = frame.left() + 32.;
+        while gx < frame.right() - 1. {
             let top = frame.top() + (cut_top - (gx - frame.left())).max(0.);
             let bot = frame.bottom() - (gx - (frame.right() - cut_bottom)).max(0.);
             ui.painter().line_segment([pos2(gx, top), pos2(gx, bot)], grid);
@@ -623,20 +642,19 @@ fn wave(ui: &Ui, at: At, shared: &Shared, view: &mut View, p: &OddDiodeParams) {
             if gy != zero && gy >= frame.top() && gy <= frame.bottom() {
                 let l = frame.left() + (cut_top - (gy - frame.top())).max(0.);
                 let r = frame.right() - (gy - (frame.bottom() - cut_bottom)).max(0.);
-                ui.painter().line_segment([pos2(l, gy), pos2(r, gy)], grid);
+                ui.painter().line_segment([pos2(l.max(f.left()), gy), pos2(r.min(f.right()), gy)], grid);
             }
             gy -= sign * 32.;
             if gy < frame.top() - 1. || gy > frame.bottom() + 1. {
                 break;
             }
         }
-        let f = frame.shrink(0.75);
         let outline = if side == 0 {
             vec![f.left_bottom(), pos2(f.left(), f.top() + c), pos2(f.left() + c, f.top()), f.right_top(), f.right_bottom()]
         } else {
             vec![f.left_top(), f.left_bottom(), pos2(f.right() - c, f.bottom()), pos2(f.right(), f.bottom() - c), f.right_top()]
         };
-        ui.painter().add(Shape::line(outline, Stroke::new(1.5, mix(paper, ink, 0.7))));
+        ui.painter().add(Shape::line(outline, Stroke::new(w, mix(paper, ink, 0.7))));
 
         // The output half, engraved: the same curve scaled 1/18 .. 18/18, darker toward the top.
         let y = |v: f32, k: f32| base - sign * (v * sign).max(0.).min(1.05) * HALF_H * k;
