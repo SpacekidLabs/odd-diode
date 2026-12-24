@@ -24,7 +24,7 @@ cargo xtask bundle odd_diode --release
 Tests: `cargo test --release`. To listen to every factory preset on a 24-bit mono WAV:
 `cargo run --release --example render -- in.wav out_dir`.
 
-Quality (the LOW | HIGH pill in the header): 4x or 8x oversampling with linear-phase FIR filters, both 16 samples of latency. Not saved in presets. `render` takes a third argument `high`.
+Quality (the HQ button in the header): 4x oversampling, or 8x while HQ is on, with linear-phase FIR filters, both 16 samples of latency. Not saved in presets. `render` takes a third argument `high`.
 
 Auto-gain (always on, as in MULTI's DIODE): a fixed gain from the knobs, never from the signal, so Drive, the diodes, Bias, the caps, Blend and the harmonics drive keep about the default sound's loudness. Only the fuzzed sound is scaled (before Mix); the fuzz itself is untouched. It models each side's level from measured tables and adds them as signals; over 432 in-between settings it is 0.16 dB off on average (worst 1.6 dB). The harmonic sliders are not in it. Re-measure with `cargo test --release --lib autogain_table -- --ignored --nocapture`.
 

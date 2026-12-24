@@ -6,7 +6,7 @@
 //! output; the bottom half is the Down diode and shows the negative half. Each wave is drawn as
 //! nested contour lines inside a chamfered grid frame, the input dashed, and a dotted line marks
 //! where each side is clipping now. The odd harmonics sit on the zero band with H Drive, Blend,
-//! Tone, Mix and Output as black knobs. Header: title, LOW / HIGH (underlined), ‹ preset → on an
+//! Tone, Mix and Output as black knobs. Header: title, BYPASS, HQ, ‹ preset › on an
 //! underline, Save, Random.
 //!
 //! Laid out at 1200 × 640 points and zoomed to the window.
@@ -48,15 +48,37 @@ const RING: Color32 = Color32::from_rgb(0x8f, 0x74, 0xc6);
 // ---------------------------------------------------------------- layout (points)
 const HEAD: f32 = 64.;
 /// Left edge of the BYPASS button in the top bar.
-const BYPASS_X: f32 = 470. + RIGHT;
+const BYPASS_X: f32 = 511. + RIGHT;
+/// Left edge of the HQ button, between BYPASS and the preset.
+const HQ_X: f32 = 623. + RIGHT;
 /// The top bar's controls moved right by this when the logo went beside the title (logo pick A).
 const RIGHT: f32 = 117.;
 const ZERO_TOP: f32 = 302.;
 const ZERO_BOT: f32 = 386.;
 const BOTTOM: f32 = 640.;
-const WAVE_X: f32 = 340.;
 /// How tall a full-scale half-wave is drawn.
 const HALF_H: f32 = 216.;
+/// The wave frames: 26 by 7 cells of 32 points, standing on the zero band, right edge under the
+/// last button of the top bar.
+const FRAME_X: f32 = 344.;
+const FRAME_W: f32 = 832.;
+const FRAME_H: f32 = 224.;
+/// The top bar's centre line, and where its underline starts.
+const HEAD_MID: f32 = 30.;
+const HEAD_FOOT: f32 = 45.;
+
+/// `text`, cut with an ellipsis so it fits `width`.
+fn fit(ui: &Ui, text: &str, font: FontId, width: f32) -> String {
+    let w = |t: &str| ui.painter().layout_no_wrap(t.to_string(), font.clone(), INK).size().x;
+    if w(text) <= width {
+        return text.to_string();
+    }
+    let mut cut: Vec<char> = text.chars().collect();
+    while !cut.is_empty() && w(&format!("{}…", cut.iter().collect::<String>().trim_end())) > width {
+        cut.pop();
+    }
+    format!("{}…", cut.iter().collect::<String>().trim_end())
+}
 
 #[derive(Default)]
 enum Popup {
@@ -268,14 +290,20 @@ fn drag(ui: &mut Ui, rect: Rect, id: &str, p: &FloatParam, setter: &ParamSetter,
 #[allow(clippy::too_many_arguments)]
 fn slider(ui: &mut Ui, at: At, y: f32, label: &str, id: &str, p: &FloatParam, value: String, setter: &ParamSetter, hint: &str) {
     ui.painter().text(at.p(24., y), Align2::LEFT_CENTER, label, bold(13.), INK_DIM);
-    let track = at.r(96., y - 1., 136., 2.);
+    let track = at.r(96., y - 1., 152., 2.);
     let r = drag(ui, track.expand2(vec2(8., 10.)), id, p, setter, false, hint);
     let v = p.unmodulated_normalized_value();
     let hot = r.hovered() || r.dragged();
     let painter = ui.painter();
     painter.rect_filled(track, 0, INK);
     let x = track.left() + track.width() * v;
-    painter.rect_filled(Rect::from_min_max(pos2(track.left(), track.top() - 1.), pos2(x, track.bottom() + 1.)), 0, INK);
+    // A two-way control (Bias) fills from its zero in the middle, marked with a tick.
+    let two_way = p.preview_plain(0.) < 0.;
+    let from = if two_way { track.center().x } else { track.left() };
+    painter.rect_filled(Rect::from_min_max(pos2(from.min(x), track.top() - 1.), pos2(from.max(x), track.bottom() + 1.)), 0, INK);
+    if two_way {
+        painter.rect_filled(Rect::from_center_size(pos2(from, track.center().y), vec2(2., 10.)), 0, INK);
+    }
     painter.rect_filled(Rect::from_center_size(pos2(x, track.center().y), vec2(if hot { 12. } else { 10. }, 18.)), 0, INK);
     painter.text(at.p(316., y), Align2::RIGHT_CENTER, value, bold(13.), INK);
 }
@@ -346,7 +374,7 @@ fn show(ui: &mut Ui, setter: &ParamSetter, p: &OddDiodeParams, shared: &Shared, 
     // ---- Down
     spaced(ui, at.p(24., 412.), Align2::LEFT_CENTER, "// DOWN · NEGATIVE HALF", wide(11.), INK, 1.6);
     picker(ui, at, 434., &p.down, setter, LAV_DN, "down");
-    slider(ui, at, 491., "Bias", "bias", &p.bias, signed(p.bias.value(), "%"), setter, "Pushes the wave toward one diode: + into the Up diode, − into the Down diode");
+    slider(ui, at, 491., "Bias", "bias", &p.bias, if p.bias.value().abs() < 0.5 { "0%".into() } else { signed(p.bias.value(), "%") }, setter, "Pushes the wave toward one diode: + into the Up diode, − into the Down diode");
     slider(ui, at, 521., "Cap", "downcap", &p.down_cap, format!("{:.0} nF", p.down_cap.value()), setter, "The capacitor on the bottom half: bigger is darker");
 
     // ---- zero band: the same lavender between two black rules
@@ -359,21 +387,20 @@ fn show(ui: &mut Ui, setter: &ParamSetter, p: &OddDiodeParams, shared: &Shared, 
     for (i, (h, name)) in p.harmonics().iter().zip(["3", "5", "7", "9", "11"]).enumerate() {
         let x = 184. + i as f32 * 34.;
         let bar = at.r(x, mid - 32., 20., 46.);
-        let r = drag(ui, bar.expand2(vec2(6., 4.)), &format!("h{name}"), h, setter, true, &format!("The {name}th harmonic: drag up or down"));
+        let r = drag(ui, bar.expand2(vec2(6., 4.)), &format!("h{name}"), h, setter, true, &format!("The {name}{} harmonic: drag up or down", if name == "3" { "rd" } else { "th" }));
         let v = h.unmodulated_normalized_value();
         let hot = r.hovered() || r.dragged();
         let painter = ui.painter();
         painter.rect_stroke(bar, 0, Stroke::new(if hot { 2. } else { 1.5 }, INK), StrokeKind::Inside);
-        let top = bar.bottom() - bar.height() * v;
-        let mut y = bar.bottom() - 2.;
-        while y > top + 1. {
-            painter.line_segment([pos2(bar.left(), y), pos2(bar.right(), y)], Stroke::new(2., INK));
-            y -= 4.;
+        // Ten stripes inside the outline; any level above zero shows at least one.
+        for n in 0..(v * 10. - 0.05).ceil().max(0.) as usize {
+            let y = bar.bottom() - 5.5 - 4. * n as f32;
+            painter.rect_filled(Rect::from_min_max(pos2(bar.left() + 3.5, y), pos2(bar.right() - 3.5, y + 2.)), 0, INK);
         }
         let label = if hot { format!("{:.0}", h.value()) } else { name.to_string() };
         painter.text(at.p(x + 10., mid + 26.), Align2::CENTER_CENTER, label, bold(11.), INK);
     }
-    knob(ui, at, 362., mid, "H DRIVE", "hdrive", &p.h_drive, signed(p.h_drive.value(), " dB"), setter, "Drive into the harmonics");
+    knob(ui, at, 372., mid, "H DRIVE", "hdrive", &p.h_drive, signed(p.h_drive.value(), " dB"), setter, "Drive into the harmonics");
     let tone = p.tone.value();
     let tone_s = if tone >= 1000. { format!("{:.1} kHz", tone / 1000.) } else { format!("{tone:.0} Hz") };
     let out_db = nih_plug::util::gain_to_db(p.output.value());
@@ -389,7 +416,7 @@ fn show(ui: &mut Ui, setter: &ParamSetter, p: &OddDiodeParams, shared: &Shared, 
 
     if p.bypass.value() {
         // Bypassed: everything below the header steps back.
-        painter.rect_filled(at.r(0., HEAD, LAYOUT_W, BOTTOM - HEAD), 0, BG.gamma_multiply(0.55));
+        painter.rect_filled(at.r(0., HEAD, LAYOUT_W, BOTTOM - HEAD), 0, LAV.gamma_multiply(0.5));
     }
 
     // ---- header (last, so its menu sits on top)
@@ -437,20 +464,23 @@ fn wave(ui: &Ui, at: At, shared: &Shared, view: &mut View, p: &OddDiodeParams) {
     let period = if rising.len() >= 3 { ((rising[rising.len() - 1] - rising[0]) / (rising.len() - 1)).clamp(40, 1800) } else { 1000 };
     let len = (period * 2).clamp(240, SCOPE - 1);
     let start = rising.iter().rev().find(|&&i| i + len < SCOPE).copied().unwrap_or(SCOPE - 1 - len);
-    let w = LAYOUT_W - WAVE_X;
-    let x = |i: usize| WAVE_X + (i - start) as f32 / len as f32 * w;
+    let x = |i: usize| FRAME_X + (i - start) as f32 / len as f32 * FRAME_W;
     let peak_in = inp[start..start + len].iter().fold(0f32, |a, v| a.max(v.abs()));
     let quiet = peak_in < 1e-4;
     let step = (len / 430).max(1);
 
-    for (side, sheet, base, sign, frame) in [(0, LAV, ZERO_TOP, 1f32, at.r(WAVE_X + 4., HEAD + 8., w - 14., ZERO_TOP - HEAD - 12.)), (1, LAV_DN, ZERO_BOT, -1f32, at.r(WAVE_X + 4., ZERO_BOT + 4., w - 14., BOTTOM - ZERO_BOT - 12.))] {
-        // Grid every 32 points from the zero line, clipped to the chamfered frame.
+    for (side, sheet, base, sign) in [(0, LAV, ZERO_TOP, 1f32), (1, LAV_DN, ZERO_BOT, -1f32)] {
+        let frame = at.r(FRAME_X, if side == 0 { base - FRAME_H } else { base }, FRAME_W, FRAME_H);
+        let inside = ui.painter().with_clip_rect(frame);
+        // Grid every 32 points from the zero line. Only the outer corner is cut (top left on Up,
+        // bottom right on Down), so the wave always has a whole zero line to stand on.
         let c = 22.;
+        let (cut_top, cut_bottom) = if side == 0 { (c, 0.) } else { (0., c) };
         let grid = Stroke::new(1., mix(sheet, INK, 0.2));
         let mut gx = frame.left();
         while gx <= frame.right() {
-            let top = frame.top() + (c - (gx - frame.left())).max(0.);
-            let bot = frame.bottom() - (gx - (frame.right() - c)).max(0.);
+            let top = frame.top() + (cut_top - (gx - frame.left())).max(0.);
+            let bot = frame.bottom() - (gx - (frame.right() - cut_bottom)).max(0.);
             ui.painter().line_segment([pos2(gx, top), pos2(gx, bot)], grid);
             gx += 32.;
         }
@@ -458,8 +488,8 @@ fn wave(ui: &Ui, at: At, shared: &Shared, view: &mut View, p: &OddDiodeParams) {
         let mut gy = zero;
         loop {
             if gy >= frame.top() && gy <= frame.bottom() {
-                let l = frame.left() + (c - (gy - frame.top())).max(0.);
-                let r = frame.right() - (gy - (frame.bottom() - c)).max(0.);
+                let l = frame.left() + (cut_top - (gy - frame.top())).max(0.);
+                let r = frame.right() - (gy - (frame.bottom() - cut_bottom)).max(0.);
                 ui.painter().line_segment([pos2(l, gy), pos2(r, gy)], grid);
             }
             gy -= sign * 32.;
@@ -467,7 +497,13 @@ fn wave(ui: &Ui, at: At, shared: &Shared, view: &mut View, p: &OddDiodeParams) {
                 break;
             }
         }
-        cham_stroke(ui, frame, c, Stroke::new(1.5, mix(sheet, INK, 0.7)));
+        let f = frame.shrink(0.75);
+        let outline = if side == 0 {
+            vec![f.left_bottom(), pos2(f.left(), f.top() + c), pos2(f.left() + c, f.top()), f.right_top(), f.right_bottom()]
+        } else {
+            vec![f.left_top(), f.left_bottom(), pos2(f.right() - c, f.bottom()), pos2(f.right(), f.bottom() - c), f.right_top()]
+        };
+        ui.painter().add(Shape::line(outline, Stroke::new(1.5, mix(sheet, INK, 0.7))));
 
         // The output half, engraved: the same curve scaled 1/18 .. 18/18, darker toward the top.
         let y = |v: f32, k: f32| base - sign * (v * sign).max(0.).min(1.05) * HALF_H * k;
@@ -483,23 +519,24 @@ fn wave(ui: &Ui, at: At, shared: &Shared, view: &mut View, p: &OddDiodeParams) {
         for j in 1..N {
             let k = j as f32 / N as f32;
             let line: Vec<Pos2> = pts.iter().map(|&(px, v)| at.p(px, y(v, k))).collect();
-            ui.painter().add(Shape::line(line, Stroke::new(1.1, mix(sheet, INK, 0.35 + 0.5 * k))));
+            inside.add(Shape::line(line, Stroke::new(1.1, mix(sheet, INK, 0.35 + 0.5 * k))));
         }
         let line: Vec<Pos2> = pts.iter().map(|&(px, v)| at.p(px, y(v, 1.))).collect();
-        ui.painter().add(Shape::line(line, Stroke::new(2.6, INK)));
+        inside.add(Shape::line(line, Stroke::new(2.6, INK)));
         // The input, dashed.
         let dashed: Vec<Pos2> = (start..start + len).step_by(step).map(|i| at.p(x(i), y(inp[i], 1.))).collect();
         for seg in dashed.chunks(4).step_by(2) {
             if seg.len() > 1 {
-                ui.painter().add(Shape::line(seg.to_vec(), Stroke::new(1.3, mix(sheet, INK, 0.45))));
+                inside.add(Shape::line(seg.to_vec(), Stroke::new(1.3, mix(sheet, INK, 0.45))));
             }
         }
-        // Where this side reaches now (falls slowly): the knee line.
+        // Where this side reaches now (falls slowly): the knee line. Nothing clips while
+        // bypassed, so there is none then.
         view.reach[side] = if quiet { view.reach[side] * 0.97 } else { reach.max(view.reach[side] * 0.985) };
         let ly = y(sign * view.reach[side].min(1.05), 1.);
-        if view.reach[side] > 0.02 {
-            let mut x0 = WAVE_X;
-            while x0 < LAYOUT_W - 14. {
+        if view.reach[side] > 0.02 && !p.bypass.value() {
+            let mut x0 = FRAME_X + 4.;
+            while x0 < FRAME_X + FRAME_W - 4. {
                 ui.painter().line_segment([at.p(x0, ly), at.p(x0 + 2., ly)], Stroke::new(1.3, INK));
                 x0 += 7.;
             }
@@ -510,11 +547,15 @@ fn wave(ui: &Ui, at: At, shared: &Shared, view: &mut View, p: &OddDiodeParams) {
                 DiodeParam::Led => "LED KNEE",
             };
             let ty = if side == 0 { ly - 12. } else { ly + 13. };
-            spaced(ui, at.p(LAYOUT_W - 24., ty), Align2::RIGHT_CENTER, name, bold(11.), INK, 2.);
+            let right = FRAME_X + FRAME_W - 12.;
+            // A patch of the sheet behind the name, so the input's dashes don't run through it.
+            let wide = if name.len() > 7 { 78. } else { 68. };
+            ui.painter().rect_filled(at.r(right - wide, ty - 8., wide + 5., 16.), 0, sheet);
+            spaced(ui, at.p(right, ty), Align2::RIGHT_CENTER, name, bold(11.), INK, 2.);
         }
     }
     if quiet {
-        spaced(ui, at.p(WAVE_X + w / 2., ZERO_TOP - 40.), Align2::CENTER_CENTER, "PLAY SOMETHING", bold(12.), INK_DIM, 2.);
+        spaced(ui, at.p(FRAME_X + FRAME_W / 2., ZERO_TOP - FRAME_H / 2.), Align2::CENTER_CENTER, "PLAY SOMETHING", bold(12.), INK_DIM, 2.);
     }
 }
 
@@ -546,53 +587,45 @@ fn die(ui: &Ui, c: Pos2, ink: Color32) {
     }
 }
 
-/// Oversampling: LOW (4x) / HIGH (8x) as two words; the one in use is underlined.
-fn quality(ui: &mut Ui, at: At, setter: &ParamSetter, p: &OddDiodeParams) {
-    let now = p.quality.value();
-    let mut x = 591. + RIGHT;
-    for (q, name, hint) in [
-        (QualityParam::Low, "LOW", "Low quality: 4x oversampling, light on CPU"),
-        (QualityParam::High, "HIGH", "High quality: 8x oversampling, less aliasing on high notes, about twice the CPU"),
-    ] {
-        let on = now == q;
-        let rect = spaced(ui, at.p(x, HEAD / 2. - 3.), Align2::LEFT_CENTER, name, bold(12.), if on { INK } else { INK_SOFT }, 1.4);
-        let resp = ui.interact(rect.expand2(vec2(6., 10.)), Id::new(("quality", name)), Sense::click());
-        if on {
-            ui.painter().rect_filled(Rect::from_min_size(pos2(rect.left(), rect.bottom() + 3.), vec2(rect.width(), 3.)), 0, INK);
-        } else if resp.hovered() {
-            ui.painter().rect_filled(Rect::from_min_size(pos2(rect.left(), rect.bottom() + 4.), vec2(rect.width(), 1.5)), 0, INK_SOFT);
-        }
-        if resp.hovered() {
-            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-        }
-        if resp.on_hover_text(hint).clicked() && !on {
-            setter.begin_set_parameter(&p.quality);
-            setter.set_parameter(&p.quality, q);
-            setter.end_set_parameter(&p.quality);
-        }
-        x = rect.right() + 12.;
-    }
-}
-
-/// BYPASS: the dry sound, in time (the effect keeps running behind it). Filled in ink while on.
-fn bypass(ui: &Ui, at: At, setter: &ParamSetter, p: &OddDiodeParams) {
-    let on = p.bypass.value();
-    let b = at.r(BYPASS_X, 12., 96., 36.);
-    let r = ui.interact(b, Id::new("bypass"), Sense::click());
+/// An on/off button in the top bar: filled in ink while on.
+fn toggle(ui: &Ui, b: Rect, id: &str, text: &str, on: bool, hint: &str) -> bool {
+    let r = ui.interact(b, Id::new(id), Sense::click());
     let hot = r.hovered();
     if hot {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
     if on {
         cham_fill(ui, b, 8., INK);
-    } else if hot {
-        cham_fill(ui, b, 8., mix(LAV, INK, 0.15));
-        cham_stroke(ui, b, 8., Stroke::new(1.5, INK));
     } else {
+        if hot {
+            cham_fill(ui, b, 8., mix(LAV, INK, 0.15));
+        }
         cham_stroke(ui, b, 8., Stroke::new(1.5, INK));
     }
-    spaced(ui, b.center(), Align2::CENTER_CENTER, "BYPASS", bold(12.), if on { LAV } else { INK }, 1.4);
-    if r.on_hover_text(if on { "Bypassed: click to hear ODD DIODE again" } else { "Bypass: hear the dry sound" }).clicked() {
+    spaced(ui, b.center(), Align2::CENTER_CENTER, text, bold(12.), if on { LAV } else { INK }, 1.4);
+    r.on_hover_text(hint).clicked()
+}
+
+/// HQ: 8x oversampling while on, 4x while off.
+fn quality(ui: &Ui, at: At, setter: &ParamSetter, p: &OddDiodeParams) {
+    let on = p.quality.value() == QualityParam::High;
+    let hint = if on {
+        "High quality is on: 8x oversampling, about twice the CPU. Click for 4x"
+    } else {
+        "High quality: 8x oversampling, less aliasing on high notes, about twice the CPU"
+    };
+    if toggle(ui, at.r(HQ_X, 12., 56., 36.), "quality", "HQ", on, hint) {
+        setter.begin_set_parameter(&p.quality);
+        setter.set_parameter(&p.quality, if on { QualityParam::Low } else { QualityParam::High });
+        setter.end_set_parameter(&p.quality);
+    }
+}
+
+/// BYPASS: the dry sound, in time (the effect keeps running behind it).
+fn bypass(ui: &Ui, at: At, setter: &ParamSetter, p: &OddDiodeParams) {
+    let on = p.bypass.value();
+    let hint = if on { "Bypassed: click to hear ODD DIODE again" } else { "Bypass: hear the dry sound" };
+    if toggle(ui, at.r(BYPASS_X, 12., 96., 36.), "bypass", "BYPASS", on, hint) {
         setter.begin_set_parameter(&p.bypass);
         setter.set_parameter(&p.bypass, !on);
         setter.end_set_parameter(&p.bypass);
@@ -600,22 +633,23 @@ fn bypass(ui: &Ui, at: At, setter: &ParamSetter, p: &OddDiodeParams) {
 }
 
 fn header(ui: &mut Ui, at: At, setter: &ParamSetter, p: &OddDiodeParams, view: &mut View) {
-    let title = ui.painter().text(at.p(24., HEAD / 2.), Align2::LEFT_CENTER, "ODD DIODE.", wide(30.), INK);
+    let title = ui.painter().text(at.p(24., HEAD_MID), Align2::LEFT_CENTER, "ODD DIODE.", wide(30.), INK);
     // A hairline, then the SpaceKidLabs logo in ink, as in GENDY, FAX, ALIAS and BIRD (logo pick A).
-    let (cy, rule) = (HEAD / 2., title.max.x + 12.);
+    let (cy, rule) = (HEAD_MID, title.max.x + 12.);
     ui.painter().line_segment([pos2(rule, at.p(0., cy - 14.).y), pos2(rule, at.p(0., cy + 14.).y)], Stroke::new(1., INK.gamma_multiply(0.45)));
     spacekidlabs(ui, pos2(rule + 11., at.p(0., cy).y), 0.38, INK);
 
     let name = p.preset.read().map(|n| n.clone()).unwrap_or_default();
     let clean = name.trim_end_matches('*').to_string();
     let dirty = view.loaded.as_ref().is_some_and(|q| differs(q, &presets::capture(p)));
-    let shown = if clean.is_empty() { "(NO PRESET)".to_string() } else if dirty { format!("{} *", clean.to_uppercase()) } else { clean.to_uppercase() };
+    let title = if clean.is_empty() { "(NO PRESET)".to_string() } else { clean.to_uppercase() };
+    let star = if dirty && !clean.is_empty() { " *" } else { "" };
 
     quality(ui, at, setter, p);
     bypass(ui, at, setter, p);
 
-    // ‹ PRESET → on a thick underline.
-    let box_r = at.r(695. + RIGHT, 12., 260., 34.);
+    // ‹ PRESET › on a thick underline.
+    let box_r = at.r(695. + RIGHT, 12., 260., HEAD_FOOT - 12.);
     ui.painter().rect_filled(Rect::from_min_size(box_r.left_bottom(), vec2(box_r.width(), 3.)), 0, INK);
     let prev = ui.interact(Rect::from_min_size(box_r.min, vec2(34., box_r.height())), Id::new("prev"), Sense::click());
     let next = ui.interact(Rect::from_min_size(box_r.right_top() - vec2(34., 0.), vec2(34., box_r.height())), Id::new("next"), Sense::click());
@@ -624,17 +658,16 @@ fn header(ui: &mut Ui, at: At, setter: &ParamSetter, p: &OddDiodeParams, view: &
         if r.hovered() {
             ui.painter().rect_filled(r.rect.shrink2(vec2(4., 6.)), 0, mix(LAV, INK, 0.15));
         }
-        // ‹ back, → next (drawn: the arrow is not in the font's latin subset).
-        let c = r.rect.center();
-        let s = Stroke::new(2., INK);
-        if i == 0 {
-            ui.painter().add(Shape::line(vec![c + vec2(2., -5.), c + vec2(-3., 0.), c + vec2(2., 5.)], s));
-        } else {
-            ui.painter().line_segment([c + vec2(-6., 0.), c + vec2(6., 0.)], s);
-            ui.painter().add(Shape::line(vec![c + vec2(1., -5.), c + vec2(6., 0.), c + vec2(1., 5.)], s));
-        }
+        let c = pos2(r.rect.center().x, at.p(0., HEAD_MID).y);
+        let d = if i == 0 { -1. } else { 1. };
+        ui.painter().add(Shape::line(vec![c + vec2(-2.5 * d, -5.), c + vec2(2.5 * d, 0.), c + vec2(-2.5 * d, 5.)], Stroke::new(2., INK)));
     }
-    ui.painter().text(box_r.center(), Align2::CENTER_CENTER, &shown, wide(16.), if mid.hovered() { INK_SOFT } else { INK });
+    // A long name is set smaller, then cut; the * always stays.
+    let room = box_r.width() - 72.;
+    let long = |t: &str, size: f32| ui.painter().layout_no_wrap(t.to_string(), wide(size), INK).size().x;
+    let size = (16. * room / long(&format!("{title}{star}"), 16.)).clamp(12., 16.);
+    let shown = format!("{}{star}", fit(ui, &title, wide(size), room - long(star, size)));
+    ui.painter().text(pos2(box_r.center().x, at.p(0., HEAD_MID).y), Align2::CENTER_CENTER, &shown, wide(size), if mid.hovered() { INK_SOFT } else { INK });
     if mid.hovered() || prev.hovered() || next.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
@@ -669,24 +702,8 @@ fn header(ui: &mut Ui, at: At, setter: &ParamSetter, p: &OddDiodeParams, view: &
         Popup::None => {}
         Popup::Menu => {
             let mut pick = None;
-            let area = Area::new(Id::new("preset_menu")).order(Order::Foreground).fixed_pos(box_r.left_bottom() + vec2(0., 4.)).show(&ctx, |ui| {
-                Frame::NONE.fill(BG).stroke(Stroke::new(1.5, LIME)).inner_margin(12.).show(ui, |ui| {
-                    ui.set_width(box_r.width() - 24.);
-                    ui.label(RichText::new("FACTORY").size(10.).color(DIM));
-                    for (i, n) in names.iter().enumerate() {
-                        if i == FACTORY.len() {
-                            ui.separator();
-                            ui.label(RichText::new("YOURS").size(10.).color(DIM));
-                        }
-                        let r = ui.add(Label::new(RichText::new(n.to_uppercase()).size(13.).color(if Some(i) == idx { LIME } else { CREAM })).sense(Sense::click()));
-                        if r.hovered() {
-                            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-                        }
-                        if r.clicked() {
-                            pick = Some(i);
-                        }
-                    }
-                });
+            let area = Area::new(Id::new("preset_menu")).order(Order::Foreground).fixed_pos(box_r.left_bottom() + vec2(0., 7.)).show(&ctx, |ui| {
+                pick = menu(ui, box_r.width(), &names, idx);
             });
             if let Some(i) = pick {
                 load(setter, p, view, i);
@@ -697,21 +714,9 @@ fn header(ui: &mut Ui, at: At, setter: &ParamSetter, p: &OddDiodeParams, view: &
         }
         Popup::Save(text) => {
             let mut done = None;
-            Area::new(Id::new("preset-save")).order(Order::Foreground).fixed_pos(at.p(700., 56.)).show(&ctx, |ui| {
-                Frame::NONE.fill(BG).stroke(Stroke::new(1.5, LIME)).inner_margin(12.).show(ui, |ui| {
-                    ui.set_width(300.);
-                    ui.label(RichText::new("SAVE PRESET").size(13.).color(LIME));
-                    let edit = ui.add(TextEdit::singleline(text).hint_text("Name").desired_width(276.));
-                    edit.request_focus();
-                    ui.horizontal(|ui| {
-                        if ui.button("Save").clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
-                            done = Some(true);
-                        }
-                        if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
-                            done = Some(false);
-                        }
-                    });
-                });
+            // Its right edge under the Save button's.
+            Area::new(Id::new("preset-save")).order(Order::Foreground).fixed_pos(save.right_bottom() + vec2(-248., 4.)).show(&ctx, |ui| {
+                done = save_box(ui, text);
             });
             if let Some(save) = done {
                 let name = text.trim().to_string();
@@ -729,6 +734,79 @@ fn header(ui: &mut Ui, at: At, setter: &ParamSetter, p: &OddDiodeParams, view: &
             }
         }
     }
+}
+
+/// The preset list: every row is as wide as the list and lights up under the pointer.
+fn menu(ui: &mut Ui, width: f32, names: &[String], now: Option<usize>) -> Option<usize> {
+    let mut pick = None;
+    Frame::NONE.fill(BG).stroke(Stroke::new(1.5, LIME)).inner_margin(Margin::symmetric(0, 8)).show(ui, |ui| {
+        ui.spacing_mut().item_spacing = vec2(0., 0.);
+        ui.set_width(width - 3.);
+        let head = |ui: &mut Ui, text: &str| {
+            let (r, _) = ui.allocate_exact_size(vec2(width - 3., 22.), Sense::hover());
+            spaced(ui, r.left_center() + vec2(14., 0.), Align2::LEFT_CENTER, text, bold(9.5), DIM, 1.8);
+        };
+        // A long list of the user's own presets scrolls instead of running off the window. (Both
+        // heights: egui would otherwise keep the list as short as it was before presets were saved.)
+        ScrollArea::vertical().max_height(380.).min_scrolled_height(380.).show(ui, |ui| {
+            head(ui, "FACTORY");
+            for (i, n) in names.iter().enumerate() {
+                if i == FACTORY.len() {
+                    head(ui, "YOURS");
+                }
+                let (r, resp) = ui.allocate_exact_size(vec2(width - 3., 23.), Sense::click());
+                let hot = resp.hovered();
+                if hot {
+                    ui.painter().rect_filled(r, 0, LIME);
+                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                }
+                let ink = if hot { INK } else if Some(i) == now { LIME } else { CREAM };
+                let text = fit(ui, &n.to_uppercase(), bold(13.), width - 32.);
+                ui.painter().text(r.left_center() + vec2(14., 0.), Align2::LEFT_CENTER, text, bold(13.), ink);
+                if resp.clicked() {
+                    pick = Some(i);
+                }
+            }
+        });
+    });
+    pick
+}
+
+/// Save preset, under the Save button: a name, Save, Cancel. Some(true) saves.
+fn save_box(ui: &mut Ui, text: &mut String) -> Option<bool> {
+    let mut done = None;
+    Frame::NONE.fill(BG).stroke(Stroke::new(1.5, LIME)).inner_margin(14.).show(ui, |ui| {
+        ui.set_width(217.);
+        ui.spacing_mut().item_spacing = vec2(8., 10.);
+        let (r, _) = ui.allocate_exact_size(vec2(217., 12.), Sense::hover());
+        spaced(ui, r.left_center(), Align2::LEFT_CENTER, "SAVE PRESET", bold(9.5), DIM, 1.8);
+        let edit = ui.add(TextEdit::singleline(text).hint_text("Name").font(bold(14.)).margin(Margin::symmetric(9, 7)).desired_width(199.));
+        edit.request_focus();
+        ui.horizontal(|ui| {
+            for (name, yes) in [("SAVE", true), ("CANCEL", false)] {
+                let (r, resp) = ui.allocate_exact_size(vec2(104.5, 30.), Sense::click());
+                if resp.hovered() {
+                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                }
+                if yes {
+                    cham_fill(ui, r, 6., if resp.hovered() { CREAM } else { LIME });
+                } else {
+                    cham_stroke(ui, r, 6., Stroke::new(1.5, if resp.hovered() { CREAM } else { DIM }));
+                }
+                spaced(ui, r.center(), Align2::CENTER_CENTER, name, bold(11.), if yes { INK } else { CREAM }, 1.4);
+                if resp.clicked() {
+                    done = Some(yes);
+                }
+            }
+        });
+        if ui.input(|i| i.key_pressed(Key::Enter)) {
+            done = Some(true);
+        }
+        if ui.input(|i| i.key_pressed(Key::Escape)) {
+            done = Some(false);
+        }
+    });
+    done
 }
 
 fn differs(a: &Preset, b: &Preset) -> bool {
