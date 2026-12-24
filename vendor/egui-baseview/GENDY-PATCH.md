@@ -18,3 +18,7 @@ Windows keyboard focus: the window takes focus only while a text field is being 
 # Idle patch (MULTI 0.0.18, ODD DIODE too)
 
 `on_frame` skips the whole egui pass while no input is waiting and no repaint is due, and after a render the next pass is scheduled from egui's own repaint delay. Upstream built the UI on every frame tick (about 66 a second) even when it then drew nothing.
+
+# Pace patch
+
+The window is no longer worked out and drawn on every tick of its timer (66 times a second). `src/pace.rs` decides: at once after the mouse, a key, a drop or a resize; as fast as the editor asks while the picture changes; about ten times a second once nothing has moved for 0.4 s. A picture that didn't change goes to the GPU only twice a second. The vendored nih_plug_egui no longer asks for a redraw on every tick. Tests: `cargo test -p egui-baseview`.
