@@ -17,6 +17,7 @@ pub mod dsp;
 mod editor;
 pub mod engine;
 pub mod presets;
+mod settings;
 mod update_check;
 
 use diode::{Kind, Quality, Side, LATENCY};
@@ -34,6 +35,14 @@ fn db(name: &str, default: f32, max: f32) -> FloatParam {
         .with_smoother(SmoothingStyle::Linear(30.))
         .with_step_size(0.1)
         .with_unit(" dB")
+}
+
+/// What BOOST adds to Drive.
+pub const BOOST_DB: f32 = 24.;
+
+/// Drive as the engine and the auto-gain see it.
+pub fn boosted(drive_db: f32, boost: bool) -> f32 {
+    if boost { drive_db + BOOST_DB } else { drive_db }
 }
 
 fn cap(name: &str) -> FloatParam {
@@ -97,6 +106,9 @@ pub struct OddDiodeParams {
     pub down: EnumParam<DiodeParam>,
     #[id = "drive"]
     pub drive: FloatParam,
+    /// BOOST: `BOOST_DB` more into the diodes.
+    #[id = "boost"]
+    pub boost: BoolParam,
     #[id = "upcap"]
     pub up_cap: FloatParam,
     #[id = "downcap"]
@@ -149,6 +161,7 @@ impl Default for OddDiodeParams {
             up: EnumParam::new("Up diode", DiodeParam::Germanium),
             down: EnumParam::new("Down diode", DiodeParam::Led),
             drive: db("Drive", 18., 36.),
+            boost: BoolParam::new("Boost", false),
             up_cap: cap("Up cap"),
             down_cap: cap("Down cap"),
             bias: FloatParam::new("Bias", 0., FloatRange::Linear { min: -100., max: 100. })
@@ -194,6 +207,7 @@ pub fn controls(up: DiodeParam, down: DiodeParam, drive_db: f32, up_cap_nf: f32,
         up: Side { kind: up.kind(), cap: up_cap_nf * 1e-9 },
         down: Side { kind: down.kind(), cap: down_cap_nf * 1e-9 },
         drive: util::db_to_gain(drive_db),
+        hot: false,
         bias: bias / 100. * 0.6,
         levels: levels.map(|l| l / 100.),
         h_drive: util::db_to_gain(h_drive_db),
@@ -243,6 +257,9 @@ pub struct OddDiode {
     /// How far bypass has faded in (0..1), and the step per sample (20 ms).
     bypassed: f32,
     fade: f32,
+    /// How much of BOOST is in now (dB), and the step per sample (30 ms, as Drive glides).
+    boost: f32,
+    boost_step: f32,
     #[cfg(feature = "demo")]
     demo_t: u64,
 }
@@ -258,6 +275,8 @@ impl Default for OddDiode {
             late_pos: 0,
             bypassed: 0.,
             fade: 1. / (0.02 * 48_000.),
+            boost: 0.,
+            boost_step: BOOST_DB / (0.03 * 48_000.),
             #[cfg(feature = "demo")]
             demo_t: 0,
         }
@@ -268,7 +287,7 @@ impl OddDiode {
     /// The auto-gain for the knobs as they are now.
     fn auto_gain(&self) -> f32 {
         let p = &self.params;
-        autogain::auto_gain(p.up.value().index(), p.down.value().index(), p.drive.value(), p.blend.value(), p.up_cap.value(), p.down_cap.value(), p.bias.value(), p.h_drive.value())
+        autogain::auto_gain(p.up.value().index(), p.down.value().index(), boosted(p.drive.value(), p.boost.value()), p.blend.value(), p.up_cap.value(), p.down_cap.value(), p.bias.value(), p.h_drive.value())
     }
 }
 
@@ -301,6 +320,8 @@ impl Plugin for OddDiode {
         self.engine.set_trim(self.auto_gain(), 0);
         self.fade = 1. / (0.02 * buffer_config.sample_rate);
         self.bypassed = if self.params.bypass.value() { 1. } else { 0. };
+        self.boost = boosted(0., self.params.boost.value());
+        self.boost_step = BOOST_DB / (0.03 * buffer_config.sample_rate);
         context.set_latency_samples(LATENCY as u32);
         true
     }
@@ -308,6 +329,7 @@ impl Plugin for OddDiode {
     fn reset(&mut self) {
         self.engine.reset();
         self.late = [[0.; 2]; LATENCY];
+        self.boost = boosted(0., self.params.boost.value());
         self.engine.set_trim(self.auto_gain(), 0);
     }
 
@@ -317,11 +339,16 @@ impl Plugin for OddDiode {
         let (up, down) = (p.up.value(), p.down.value());
         self.engine.set_quality(p.quality.value().quality());
         let bypass = if p.bypass.value() { 1. } else { 0. };
+        let boost = boosted(0., p.boost.value());
         for (k, mut frame) in buffer.iter_samples().enumerate() {
             let levels = p.harmonics().map(|h| h.smoothed.next());
             let (drive, up_cap, down_cap, bias, h_drive, blend) =
                 (p.drive.smoothed.next(), p.up_cap.smoothed.next(), p.down_cap.smoothed.next(), p.bias.smoothed.next(), p.h_drive.smoothed.next(), p.blend.smoothed.next());
-            let c = controls(up, down, drive, up_cap, down_cap, bias, levels, h_drive, blend, p.tone.smoothed.next(), p.mix.smoothed.next(), p.output.smoothed.next());
+            // BOOST glides in and out on top of Drive.
+            self.boost += (boost - self.boost).clamp(-self.boost_step, self.boost_step);
+            let drive = drive + self.boost;
+            let mut c = controls(up, down, drive, up_cap, down_cap, bias, levels, h_drive, blend, p.tone.smoothed.next(), p.mix.smoothed.next(), p.output.smoothed.next());
+            c.hot = self.boost > 0.;
             if k % 32 == 0 {
                 // Auto-gain (as MULTI's DIODE): from the knobs, glided over the next 32 samples.
                 self.engine.set_trim(autogain::auto_gain(up.index(), down.index(), drive, blend, up_cap, down_cap, bias, h_drive), 32);

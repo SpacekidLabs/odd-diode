@@ -88,6 +88,39 @@ impl Clipper {
         v
     }
 
+    /// `process` for BOOST: the same circuit, always solved all the way.
+    ///
+    /// `process` starts from the last voltage and stops after 8 steps, which is not enough this far
+    /// past the knee: a bright sound came out with spikes many times too loud. Here the start is the
+    /// highest voltage the answer can have: the resistor alone, or the diode alone, taking all of
+    /// the current. From above, the steps only go down to it, in about 4.
+    #[inline]
+    pub fn process_hot(&mut self, vin: f32, up: &Side, down: &Side, dt: f32) -> f32 {
+        let vp = self.v;
+        let c = if vp >= 0. { up.cap } else { down.cap };
+        // a * v + b * i(v) = k, turned over when k < 0 so the answer is never below zero.
+        let (a, b) = (1. + dt / (R * c), dt / c);
+        let k = vp + dt * vin / (R * c);
+        let (sign, on, off) = if k >= 0. { (1., up, down) } else { (-1., down, up) };
+        let k = k * sign;
+        let (is, n) = on.kind.model();
+        let (is_o, n_o) = off.kind.model();
+        let (nv, nv_o) = (n * VT, n_o * VT);
+        let mut v = (k / a).min(nv * (k / (b * is)).ln_1p());
+        for _ in 0..24 {
+            let e = is * (v / nv).min(80.).exp();
+            let o = is_o * (-v / nv_o).exp();
+            let step = (a * v + b * ((e - is) - (o - is_o)) - k) / (a + b * (e / nv + o / nv_o));
+            v -= step;
+            // Each step squares the error, so what is left after one this small is nothing.
+            if step.abs() < 1e-5 {
+                break;
+            }
+        }
+        self.v = if v.is_finite() { v * sign } else { 0. };
+        self.v
+    }
+
     /// `process` for two channels side by side, each with exactly its own steps (a channel that
     /// has settled stops while the other goes on). The same sound as two `process` calls, faster.
     #[inline]
@@ -335,6 +368,39 @@ mod tests {
         }
         assert!(hi > 0.15 && hi < 0.5, "germanium top {hi}");
         assert!(lo < -1.4 && lo > -2.2, "LED bottom {lo}");
+    }
+
+    #[test]
+    fn hot_agrees_with_process_where_that_settles() {
+        let kinds = [Kind::Silicon, Kind::Germanium, Kind::Led];
+        let dt = 1. / 192_000.;
+        for (u, d) in kinds.iter().flat_map(|&u| kinds.map(|d| (u, d))) {
+            let (up, down) = (Side { kind: u, cap: 22e-9 }, Side { kind: d, cap: 47e-9 });
+            let (mut a, mut b) = (Clipper::default(), Clipper::default());
+            for t in 0..19_200 {
+                let x = 4. * (std::f32::consts::TAU * 110. * t as f32 * dt).sin();
+                let (p, q) = (a.process(x, &up, &down, dt), b.process_hot(x, &up, &down, dt));
+                assert!((p - q).abs() < 2e-4, "{u:?} {d:?} at {t}: {p} vs {q}");
+            }
+        }
+    }
+
+    #[test]
+    fn hot_never_spikes() {
+        // Noise at BOOST's full drive (+60 dB): the diodes hold it near their knees, whatever the caps.
+        let kinds = [Kind::Silicon, Kind::Germanium, Kind::Led];
+        for (u, d) in kinds.iter().flat_map(|&u| kinds.map(|d| (u, d))) {
+            for (cu, cd) in [(22e-9, 22e-9), (150e-9, 1e-9), (1e-9, 150e-9), (1e-9, 1e-9)] {
+                let (up, down) = (Side { kind: u, cap: cu }, Side { kind: d, cap: cd });
+                let mut c = Clipper::default();
+                let mut seed = 1u32;
+                for _ in 0..48_000 {
+                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    let v = c.process_hot(((seed >> 8) as f32 / 8_388_608. - 1.) * 500., &up, &down, 1. / 192_000.);
+                    assert!(v < u.knee() + 0.45 && v > -d.knee() - 0.45, "{u:?} {d:?} {cu} {cd}: {v}");
+                }
+            }
+        }
     }
 
     #[test]

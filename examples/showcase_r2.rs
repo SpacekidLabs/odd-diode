@@ -23,6 +23,7 @@ fn random(r: &mut Rng) -> Preset {
         up,
         down,
         drive: r.range(6., 32.),
+        boost: false,
         up_cap: caps[0],
         down_cap: caps[1],
         bias,

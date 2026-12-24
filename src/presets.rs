@@ -16,6 +16,9 @@ pub struct Preset {
     pub down: usize,
     /// As the controls show them: dB, nF, %, Hz.
     pub drive: f32,
+    /// Presets saved before BOOST have it off.
+    #[serde(default)]
+    pub boost: bool,
     pub up_cap: f32,
     pub down_cap: f32,
     pub bias: f32,
@@ -33,7 +36,7 @@ const L: usize = 2;
 
 #[allow(clippy::too_many_arguments)]
 const fn q(name: &'static str, up: usize, down: usize, drive: f32, caps: (f32, f32), bias: f32, levels: [f32; 5], h_drive: f32, blend: f32, tone: f32) -> Preset {
-    Preset { name, up, down, drive, up_cap: caps.0, down_cap: caps.1, bias, levels, h_drive, blend, tone, mix: 100., output_db: -3. }
+    Preset { name, up, down, drive, boost: false, up_cap: caps.0, down_cap: caps.1, bias, levels, h_drive, blend, tone, mix: 100., output_db: -3. }
 }
 
 pub const FACTORY: &[Preset] = &[
@@ -56,6 +59,7 @@ pub fn capture(p: &OddDiodeParams) -> Preset {
         up: p.up.value().index(),
         down: p.down.value().index(),
         drive: p.drive.value(),
+        boost: p.boost.value(),
         up_cap: p.up_cap.value(),
         down_cap: p.down_cap.value(),
         bias: p.bias.value(),
@@ -80,6 +84,9 @@ pub fn apply(setter: &ParamSetter, p: &OddDiodeParams, q: &Preset) {
         setter.end_set_parameter(param);
     }
     set(setter, &p.drive, q.drive);
+    setter.begin_set_parameter(&p.boost);
+    setter.set_parameter(&p.boost, q.boost);
+    setter.end_set_parameter(&p.boost);
     set(setter, &p.up_cap, q.up_cap);
     set(setter, &p.down_cap, q.down_cap);
     set(setter, &p.bias, q.bias);
@@ -95,10 +102,10 @@ pub fn apply(setter: &ParamSetter, p: &OddDiodeParams, q: &Preset) {
 
 /// The settings the engine runs for a preset.
 pub fn controls(q: &Preset) -> crate::engine::Controls {
-    crate::controls(
+    let c = crate::controls(
         DiodeParam::from_index(q.up),
         DiodeParam::from_index(q.down),
-        q.drive,
+        crate::boosted(q.drive, q.boost),
         q.up_cap,
         q.down_cap,
         q.bias,
@@ -108,12 +115,13 @@ pub fn controls(q: &Preset) -> crate::engine::Controls {
         q.tone,
         q.mix,
         util::db_to_gain(q.output_db),
-    )
+    );
+    crate::engine::Controls { hot: q.boost, ..c }
 }
 
 /// The auto-gain for a preset (see `autogain`).
 pub fn trim(q: &Preset) -> f32 {
-    crate::autogain::auto_gain(q.up, q.down, q.drive, q.blend, q.up_cap, q.down_cap, q.bias, q.h_drive)
+    crate::autogain::auto_gain(q.up, q.down, crate::boosted(q.drive, q.boost), q.blend, q.up_cap, q.down_cap, q.bias, q.h_drive)
 }
 
 const EXTENSION: &str = "odddiodepreset";
@@ -264,6 +272,17 @@ mod tests {
         assert_eq!(lib.entries[i].name, "My crush");
         assert_eq!(lib.entries[i].preset, p);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_preset_from_before_boost_loads_with_it_off() {
+        let p = FACTORY[7].clone();
+        let old = to_json("Old", &p).replace("\"boost\": false,", "");
+        assert!(!old.contains("boost"));
+        let (_, q) = from_json(&old).unwrap();
+        assert_eq!(q, Preset { name: "", ..p.clone() });
+        let on = Preset { boost: true, ..q };
+        assert_eq!(from_json(&to_json("On", &on)).unwrap().1, on);
     }
 
     #[test]

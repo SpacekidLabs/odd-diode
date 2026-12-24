@@ -11,6 +11,8 @@ pub struct Controls {
     pub down: Side,
     /// Gain into the diodes.
     pub drive: f32,
+    /// BOOST is in: the diodes are solved by `Clipper::process_hot`.
+    pub hot: bool,
     /// Volts added before the diodes (taken out again after).
     pub bias: f32,
     /// 3rd, 5th, 7th, 9th, 11th, 0..1.
@@ -129,7 +131,12 @@ impl Engine {
             for j in 0..os {
                 let s = [hi[0][j], hi[1][j]];
                 // Volts: full scale in at 0 dB drive is ±0.5 V, below every knee but germanium's.
-                let d = Clipper::process2([&mut a.clip, &mut b.clip], [s[0] * c.drive * 0.5 + c.bias, s[1] * c.drive * 0.5 + c.bias], &c.up, &c.down, dt);
+                let v = [s[0] * c.drive * 0.5 + c.bias, s[1] * c.drive * 0.5 + c.bias];
+                let d = if c.hot {
+                    [a.clip.process_hot(v[0], &c.up, &c.down, dt), b.clip.process_hot(v[1], &c.up, &c.down, dt)]
+                } else {
+                    Clipper::process2([&mut a.clip, &mut b.clip], v, &c.up, &c.down, dt)
+                };
                 for k in 0..2 {
                     let d = d[k] * self.norm;
                     let h = 0.5 * harmonics(s[k] * c.h_drive, &c.levels);
@@ -140,7 +147,8 @@ impl Engine {
             let ch = &mut self.ch[0];
             let hi = ch.os.up(x[0]);
             for (o, &s) in outs[0].iter_mut().zip(hi.iter()).take(os) {
-                let d = ch.clip.process(s * c.drive * 0.5 + c.bias, &c.up, &c.down, dt) * self.norm;
+                let v = s * c.drive * 0.5 + c.bias;
+                let d = if c.hot { ch.clip.process_hot(v, &c.up, &c.down, dt) } else { ch.clip.process(v, &c.up, &c.down, dt) } * self.norm;
                 let h = 0.5 * harmonics(s * c.h_drive, &c.levels);
                 *o = d * (1. - c.blend) + h * c.blend;
             }
@@ -182,6 +190,7 @@ mod tests {
             up: Side { kind: D::Germanium, cap: 22e-9 },
             down: Side { kind: D::Led, cap: 22e-9 },
             drive: 8.,
+            hot: false,
             bias: 0.,
             levels: [0.8, 0.7, 0.6, 0.45, 0.35],
             h_drive: 4.,
