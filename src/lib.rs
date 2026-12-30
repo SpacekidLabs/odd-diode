@@ -19,6 +19,7 @@ pub mod diode;
 pub mod dsp;
 mod editor;
 pub mod engine;
+mod folders;
 pub mod presets;
 mod settings;
 mod update_check;
